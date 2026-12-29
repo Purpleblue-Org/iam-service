@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -11,6 +12,7 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16-alpine
@@ -80,6 +82,7 @@ jobs:
     needs: quality
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -95,51 +98,13 @@ jobs:
       - name: Load validated image
         run: docker load --input runtime-image.tar
 
+      - name: Check out publication script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
       - name: Publish commit and latest tags
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_USER: ${{ github.actor }}
-          REPOSITORY: ${{ github.repository }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${REPOSITORY,,}"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
-          trap 'docker logout ghcr.io' EXIT
-          docker tag iam-service:ci "$image:$COMMIT_SHA"
-          push_image() {
-            local reference="$1"
-            if docker push "$reference"; then return 0; fi
-
-            echo "::warning::Docker push failed; retrying with registry diagnostics."
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq skopeo
-            local diagnostic
-            diagnostic="$(mktemp)"
-            if skopeo --debug copy --dest-authfile "$HOME/.docker/config.json" \
-              "docker-daemon:$reference" "docker://$reference" >"$diagnostic" 2>&1; then
-              rm -f "$diagnostic"
-              return 0
-            fi
-            # Debug output can contain credentials. Print only status and error codes.
-            python3 - "$diagnostic" <<'PY'
-          import re, sys
-          from pathlib import Path
-          log = Path(sys.argv[1]).read_text(errors="replace")
-          codes = sorted(set(re.findall(r'\b(?:401|403|404|409|429|500|502|503)\b', log)))
-          errors = sorted(set(re.findall(r'\b(?:DENIED|UNAUTHORIZED|MANIFEST_UNKNOWN|NAME_UNKNOWN|TOOMANYREQUESTS|BLOB_UNKNOWN)\b', log)))
-          print("Registry HTTP status codes:", ", ".join(codes) or "unavailable")
-          print("Registry error codes:", ", ".join(errors) or "unavailable")
-          PY
-            rm -f "$diagnostic"
-            return 1
-          }
-          push_image "$image:$COMMIT_SHA"
-          main_sha="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          if [[ "$COMMIT_SHA" != "$main_sha" ]]; then
-            echo "main has advanced; leaving latest to the newer build"
-            exit 0
-          fi
-          docker tag "$image:$COMMIT_SHA" "$image:latest"
-          push_image "$image:latest"
+        run: bash .github/scripts/publish-image.sh iam-service:ci
