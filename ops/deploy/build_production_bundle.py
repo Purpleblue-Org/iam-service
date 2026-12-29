@@ -122,6 +122,11 @@ def main() -> int:
         raise ValueError("POSTGRES_PASSWORD must be at least 24 characters")
     variables["POSTGRES_PASSWORD"] = password
     variables["IAM_IMAGE_TAG"] = image_tag
+    if os.environ.get("IAM_IMAGE_REPOSITORY"):
+        repository = scalar("IAM_IMAGE_REPOSITORY").lower()
+        if not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", repository):
+            raise ValueError("IAM_IMAGE_REPOSITORY must be an owner/repository")
+        variables["IAM_IMAGE"] = f"ghcr.io/{repository}:{image_tag}"
 
     issuer = urlparse(variables["IAM_JWT_ISSUER"])
     callback = urlparse(variables["IAM_GOOGLE_CALLBACK_URL"])

@@ -1,5 +1,5 @@
 name: Deploy IAM instance
-description: Build and deploy one isolated IAM instance from a pinned source commit.
+description: Deploy a published IAM image and runtime configuration for one isolated instance.
 inputs:
   source_repository:
     description: IAM source repository
@@ -70,6 +70,9 @@ inputs:
   backup_alert_webhook_url:
     description: HTTPS webhook used to alert on systemd backup failures
     required: true
+  ghcr_read_token:
+    description: Token with read access to the IAM GHCR package
+    required: true
   iam_repository_token:
     description: Read-only token to check out a private IAM repository
     required: false
@@ -81,6 +84,7 @@ runs:
         repository: ${{ inputs.source_repository }}
         ref: ${{ inputs.source_ref }}
         token: ${{ inputs.iam_repository_token || github.token }}
+        persist-credentials: false
         path: iam-source
 
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -89,16 +93,22 @@ runs:
         cache: pip
         cache-dependency-path: iam-source/constraints.txt
 
-    - name: Check source quality
+    - name: Download published IAM image
       shell: bash
-      working-directory: iam-source
+      env:
+        GH_TOKEN: ${{ inputs.ghcr_read_token }}
+        REPOSITORY: ${{ inputs.source_repository }}
+        SOURCE_REF: ${{ inputs.source_ref }}
+        IMAGE_TAG: ${{ inputs.image_tag == 'source' && inputs.source_ref || inputs.image_tag }}
       run: |
         set -euo pipefail
-        python -m pip install -c constraints.txt -e '.[dev]'
-        ruff check .
-        ruff format --check .
-        DJANGO_SETTINGS_MODULE=config.settings.test python manage.py check
-        DJANGO_SETTINGS_MODULE=config.settings.test python manage.py makemigrations --check --dry-run
+        [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+        [[ "$SOURCE_REF" =~ ^[a-f0-9]{40}$ && "$IMAGE_TAG" =~ ^[a-f0-9]{40}$ ]]
+        image="ghcr.io/${REPOSITORY,,}:$IMAGE_TAG"
+        printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        trap 'docker logout ghcr.io' EXIT
+        docker pull "$image"
+        docker save --output "$RUNNER_TEMP/iam-image.tar" "$image"
 
     - name: Validate deployment configuration and create source archive
       shell: bash
@@ -132,6 +142,7 @@ runs:
         IAM_DEPLOYMENT_ID: ${{ inputs.deployment_id }}
         COMPOSE_PROJECT_NAME: ${{ inputs.compose_project_name }}
         IAM_IMAGE_TAG: ${{ inputs.image_tag == 'source' && inputs.source_ref || inputs.image_tag }}
+        IAM_IMAGE_REPOSITORY: ${{ inputs.source_repository }}
         IAM_RELEASE_LAYOUT: "true"
         DEPLOY_USER: iam-deploy
         IAM_DEPLOYMENT_CONFIG_FILE: ${{ runner.temp }}/iam-deployment-config.json
@@ -216,7 +227,7 @@ runs:
         ssh -i "$HOME/.ssh/iam_deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
           "$target" "umask 077 && mkdir -m 700 -p '$TRANSFER_DIR'"
         scp -i "$HOME/.ssh/iam_deploy_key" -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-          "$RUNNER_TEMP/iam-source.tgz" "$RUNNER_TEMP/iam-config.tgz" "$target:$TRANSFER_DIR/"
+          "$RUNNER_TEMP/iam-source.tgz" "$RUNNER_TEMP/iam-config.tgz" "$RUNNER_TEMP/iam-image.tar" "$target:$TRANSFER_DIR/"
 
     - name: Provision networks and deploy isolated IAM instance
       shell: bash
@@ -251,6 +262,7 @@ runs:
         [[ "$TRANSFER_DIR" =~ ^/tmp/iam-deploy-[0-9]+-[0-9]+$ ]]
         trap 'rm -rf -- "$TRANSFER_DIR"' EXIT
         docker info >/dev/null
+        docker load --input "$TRANSFER_DIR/iam-image.tar"
         if ! docker network inspect "$BACKEND_NETWORK" >/dev/null 2>&1; then
           docker network create --internal "$BACKEND_NETWORK" >/dev/null
         fi
@@ -303,7 +315,9 @@ runs:
         fi
         candidate=(docker compose --project-name "$COMPOSE_PROJECT" --env-file "$CONFIG_DIR/compose.env" -f "$release/docker-compose.production.yml")
         "${candidate[@]}" config >/dev/null
-        "${candidate[@]}" build web authz-outbox-worker auth-email-outbox-worker
+        while IFS= read -r image; do
+          docker image inspect "$image" >/dev/null
+        done < <("${candidate[@]}" config --images)
         active_path="$DEPLOY_PATH"
         if [[ -L "$DEPLOY_PATH/current" && -f "$DEPLOY_PATH/current/docker-compose.production.yml" ]]; then
           active_path="$DEPLOY_PATH/current"
@@ -327,7 +341,7 @@ runs:
         else
           flock --wait 3600 "$BACKUP_LOCK_FILE" "${compose[@]}" run --rm web python manage.py migrate --noinput
         fi
-        "${compose[@]}" up -d web authz-outbox-worker auth-email-outbox-worker
+        "${compose[@]}" up -d --no-build --pull never web authz-outbox-worker auth-email-outbox-worker
         for attempt in {1..30}; do
           if "${compose[@]}" exec -T web python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health/ready", timeout=3)'; then
             exit 0
@@ -342,7 +356,7 @@ runs:
       if: always()
       shell: bash
       run: |
-        rm -rf "$RUNNER_TEMP/iam-source.tgz" "$RUNNER_TEMP/iam-config" "$RUNNER_TEMP/iam-config.tgz" "$RUNNER_TEMP/iam-host-key.pub" "$RUNNER_TEMP/iam-deployment-config.json"
+        rm -rf "$RUNNER_TEMP/iam-source.tgz" "$RUNNER_TEMP/iam-image.tar" "$RUNNER_TEMP/iam-config" "$RUNNER_TEMP/iam-config.tgz" "$RUNNER_TEMP/iam-host-key.pub" "$RUNNER_TEMP/iam-deployment-config.json"
 
     - name: Remove temporary remote transfer directory
       if: always()

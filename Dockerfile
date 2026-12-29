@@ -12,6 +12,7 @@ RUN python -m pip install -c constraints.txt .
 FROM python:3.12-slim-bookworm AS runtime
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision=$VCS_REF
+LABEL org.opencontainers.image.source="https://github.com/steven-mendoza-z/iam-service"
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DJANGO_SETTINGS_MODULE=config.settings.production

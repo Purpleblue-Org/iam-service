@@ -96,3 +96,4 @@ jobs:
           aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           backup_alert_webhook_url: ${{ secrets.BACKUP_ALERT_WEBHOOK_URL }}
           iam_repository_token: ${{ secrets.IAM_REPOSITORY_TOKEN }}
+          ghcr_read_token: ${{ secrets.GHCR_READ_TOKEN || github.token }}
