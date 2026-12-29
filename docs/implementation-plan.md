@@ -42,7 +42,7 @@ F0 Alcance y decisiones
 - [x] **F0.4 Elegir proveedor inicial.** Google es el único proveedor del MVP; IAM consume OIDC de Google, pero no ofrece OIDC a las aplicaciones.
 - [x] **F0.5 Definir integración y tokens.** API-only, credencial de servicio propia por plataforma y JWT aprobados. Cada plataforma puede usar OAuth Google central o configurar sus credenciales propias.
 - [x] **F0.6 Definir propiedad/cardinalidad de roles.** Plataforma y administradores tenant pueden asignar; tenant admin queda limitado a su tenant. La plataforma decide si una membresía admite uno o varios roles.
-- [x] **F0.7 Definir email MVP.** Reset, verificación e invitaciones; alertas después. Cada plataforma define asunto + HTML por tipo y texto plano opcional, al estilo Supabase; IAM controla tokens, variables, destinatarios y callbacks. SMTP central para MVP.
+- [x] **F0.7 Definir email MVP.** Reset, verificación e invitaciones; alertas después. Cada plataforma define asunto + HTML por tipo y texto plano opcional, al estilo Supabase; IAM controla tokens, variables, destinatarios y callbacks. Outbox cifrado IAM → Notification conforme ADR-0009.
 - [x] **F0.8 Elegir DB/ejecución y secretos.** PostgreSQL en VM con Docker Compose; Compose secrets desde archivos protegidos en host. OAuth propio cifrado con clave maestra montada como secreto.
 - [x] **F0.9 Elegir sistema/cadencia inicial de backups.** backup-sys en modo Compose hacia Cloudflare R2, diario y `pre-deploy`; 30 días en R2, RPO ≤24 h y RTO inicial ≤4 h aprobados. Medir el RTO con restore.
 - [x] **F0.10 Cerrar decisiones de operación e integración.** Secreto runtime mediante Compose secrets; bootstrap fuera de banda con comando Django; clientes browser mediante backend/BFF obligatorio; contrato OpenAPI 3.1.2 publicado. Queda concretar valores por entorno y revisar contrato con el primer consumidor.
@@ -61,7 +61,7 @@ F0 Alcance y decisiones
 
 Para el MVP de una VM, usar archivos de secretos fuera del repositorio, propiedad de `root`/cuenta de despliegue y con permisos mínimos. Declarar secretos Docker Compose y concederlos solo a los servicios que los necesitan; Compose los monta como archivos, pero no los cifra en reposo como Docker Swarm. Asegurar el disco/volumen de la VM y respaldar el material de recuperación de manera controlada.
 
-- Clave privada JWT, password de PostgreSQL y credenciales SMTP: archivos montados como secretos; nunca incluirlos en la imagen o variables visibles en logs.
+- Clave privada JWT, password de PostgreSQL y credencial Notification y clave de outbox: archivos montados como secretos; nunca incluirlos en la imagen o variables visibles en logs.
 - Secretos OAuth de cada plataforma: cifrados en PostgreSQL con una clave maestra separada, montada como secreto. IAM necesita recuperarlos para intercambiar el authorization code; no se pueden guardar solo como hash.
 - Credencial de servicio de plataforma: mostrar una vez y guardar solo su hash; permitir crear una nueva y revocar la anterior.
 - `backup-sys` corre como binario en host en modo Compose; guardar sus claves de R2 en un `EnvironmentFile` externo con acceso limitado a la cuenta que ejecuta el backup. Ese usuario necesitará acceso a Docker Compose, que es privilegio elevado sobre el host.
@@ -153,24 +153,17 @@ Para el MVP de una VM, usar archivos de secretos fuera del repositorio, propieda
 
 **Salida:** Google permite login sin que IAM ofrezca OIDC a las aplicaciones ni cruce identidades entre plataformas.
 
-## Fase 7 — SMTP y ciclo de vida de cuentas
+## Fase 7 — Correo por Notification y ciclo de vida de cuentas
 
-- [x] **F7.1 Implementar adaptador SMTP** configurable, sin depender de Resend en el dominio.
-- [x] **F7.2 Implementar los emails MVP:** invitación, verificación y recuperación de contraseña.
-- [x] **F7.3 Permitir que cada plataforma cargue HTML para las plantillas MVP**, con variables acotadas, escape, callbacks IAM, redirects allowlisted, remitente central y fallback texto.
-- [x] **F7.4 Usar tokens de un solo uso, hash en base de datos y expiración** en cada flujo sensible.
-- [x] **F7.5 No revelar existencia de la cuenta en respuestas de reset/verificación.**
-- [x] **F7.6 Registrar resultado de envío sin guardar destinatario/token/URL sensible.**
-- [ ] **F7.7 Validar configuración con Resend SMTP u otro proveedor escogido.** Runbook de prueba preparado con el endpoint de test delivery; requiere credenciales SMTP, remitente verificado y entorno de staging.
+- [x] **F7.1 Implementar relay durable IAM → Notification**, sin SMTP ni render en IAM; clave Fernet y credencial de servicio exclusivas.
+- [x] **F7.2 Implementar las acciones MVP:** invitación, verificación y recuperación, atómicas con outbox cifrado.
+- [x] **F7.3 Delegar plantillas a Notification.** Endpoints, modelos y scopes de email templates retirados de IAM; migración 0004. No existen datos productivos que trasladar.
+- [x] **F7.4 Usar tokens de un solo uso, hash y expiración**, más supresión del relay si la acción fue consumida/reemplazada.
+- [x] **F7.5 No revelar existencia de cuenta en reset/verificación.**
+- [x] **F7.6 Registrar aceptación y consultar estado sin contenido sensible.** `auth_email_status`, operation ID estable, ACK validado y purga de ciphertext.
+- [ ] **F7.7 Aceptar integración real con Notification y su proveedor.** Credencial, plantillas y prueba de entrega/expiración reales pendientes del entorno; el código IAM no conserva una vía SMTP alternativa.
 
-**Salida:** invitación, verificación y recuperación funcionan mediante SMTP; cada plataforma aplica su branding permitido.
-
-### Plantillas de correo por plataforma
-
-- Cada plataforma configura asunto y HTML por cada tipo de correo de autenticación MVP; texto plano es opcional con fallback generado. IAM conserva la lógica de destinatarios, emisión/consumo de tokens, envío y callbacks.
-- Definir un catálogo acotado de variables; escapar HTML por defecto, reservar variables seguras para enlaces construidos por IAM y validar URLs de retorno contra allowlist por plataforma.
-- Validar las variables permitidas al guardar, ofrecer preview y prueba de envío y mantener fallback de texto plano. Escapar valores por contexto HTML y nunca registrar tokens o enlaces con credenciales.
-- Usar SMTP central del servicio en el MVP. No permitir remitentes `From` arbitrarios; usar dominio verificado central. Remitente/dominio propio requiere control DNS y SPF/DKIM. SMTP propio por plataforma queda para una decisión futura.
+**Salida local:** acciones y relay probados; entrega/plantillas y proveedor pertenecen a Notification. Las decisiones antiguas de SMTP/plantillas IAM quedan históricas en ADR-0007.
 
 ### Retención y recuperación aprobadas
 
@@ -207,6 +200,17 @@ Para el MVP de una VM, usar archivos de secretos fuera del repositorio, propieda
 ## No incluido en el plan hasta nueva decisión
 
 SAML, SCIM, MFA, IAM como proveedor OAuth/OIDC, políticas avanzadas, autoregistro público, interfaz de administración y flujos de email que no se aprueben para la primera versión.
+
+## Fase futura — Dispositivos y sanciones
+
+Estado pendiente de planificación y aprobación de alcance. Incorporar registro de instalaciones y dispositivos vinculados a sesiones, con identificadores aleatorios y claves del dispositivo cuando estén disponibles. Mantener separadas las cuentas, las sesiones, las señales de asociación y las sanciones.
+
+- Definir sanciones por plataforma y globales, con permisos administrativos, motivo, vigencia, auditoría y levantamiento.
+- Evaluar correo verificado, dispositivo compartido y señales de huella como evidencia de riesgo. Una señal compartida no demuestra que dos cuentas pertenezcan a la misma persona. Definir revisión y apelación antes de sancionar otras cuentas.
+- Propagar sanciones mediante versiones de autorización e invalidaciones. Definir la revocación de sesiones abiertas y el alcance por plataforma.
+- Definir consentimiento o base aplicable, retención, acceso y eliminación de señales antes de recopilar huellas. Evitar incluirlas en JWT.
+
+La asociación automática de cuentas y la observabilidad centralizada quedan fuera de la implementación actual.
 
 
 

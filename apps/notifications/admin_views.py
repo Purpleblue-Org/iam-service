@@ -13,17 +13,14 @@ from rest_framework.views import APIView
 
 from apps.audit.models import AuditEvent
 from apps.common.email import normalize_email
-from apps.notifications.models import EmailTemplate, Invitation
+from apps.notifications.models import Invitation
+from apps.notifications.outbox import schedule_auth_email
 from apps.notifications.serializers import (
-    EmailTemplateSerializer,
     InvitationAcceptSerializer,
     InvitationCreateSerializer,
-    TemplateTestDeliverySerializer,
 )
 from apps.notifications.services import (
-    _default_template,
     append_action_params,
-    send_templated_email,
 )
 from apps.platforms.authentication import PlatformScopePermission
 from apps.roles.authz import record_authorization_change
@@ -31,119 +28,6 @@ from apps.roles.models import Role, TenantRoleAssignment
 from apps.roles.services import replace_tenant_roles
 from apps.tenants.models import Membership, Tenant
 from apps.tokens.authentication import IAMAccessTokenAuthentication
-
-ALLOWED_VARIABLES = ["display_name", "email", "platform_name", "tenant_name", "action_url"]
-
-
-class PlatformEmailTemplateView(APIView):
-    permission_classes = [IsAuthenticated, PlatformScopePermission]
-    scope_by_method = {"GET": "platform:templates:read", "PUT": "platform:templates:write"}
-
-    def get(self, request, purpose):
-        if purpose not in EmailTemplate.Purpose.values:
-            raise NotFound("Email template is unavailable.")
-        template = (
-            EmailTemplate.objects.filter(platform=request.auth.platform, purpose=purpose)
-            .order_by("-version")
-            .first()
-        )
-        template = (
-            EmailTemplate.objects.filter(
-                platform=request.auth.platform, purpose=purpose, status="active"
-            ).first()
-            or template
-        )
-        if template:
-            return Response(
-                EmailTemplateSerializer(template).data | {"allowed_variables": ALLOWED_VARIABLES}
-            )
-        subject, html_body = _default_template(purpose)
-        return Response(
-            {
-                "purpose": purpose,
-                "version": None,
-                "subject": subject,
-                "html": html_body,
-                "text": "",
-                "status": "default",
-                "allowed_variables": ALLOWED_VARIABLES,
-            }
-        )
-
-    def put(self, request, purpose):
-        if purpose not in EmailTemplate.Purpose.values:
-            raise NotFound("Email template is unavailable.")
-        serializer = EmailTemplateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        activate = data.pop("activate", False)
-        platform = request.auth.platform
-        with transaction.atomic():
-            latest_version = (
-                EmailTemplate.objects.filter(platform=platform, purpose=purpose)
-                .order_by("-version")
-                .values_list("version", flat=True)
-                .first()
-                or 0
-            )
-            if activate:
-                EmailTemplate.objects.filter(
-                    platform=platform, purpose=purpose, status="active"
-                ).update(status="archived")
-            template = EmailTemplate.objects.create(
-                platform=platform,
-                purpose=purpose,
-                version=latest_version + 1,
-                status="active" if activate else "draft",
-                **data,
-            )
-            AuditEvent.objects.create(
-                platform=platform,
-                actor_type="platform",
-                actor_id=request.auth.credential_id,
-                action="email_template.saved",
-                object_type="email_template",
-                object_id=str(template.pk),
-                details={"purpose": purpose, "version": template.version, "active": activate},
-                request_id=getattr(request, "request_id", ""),
-            )
-        return Response(EmailTemplateSerializer(template).data, status=status.HTTP_201_CREATED)
-
-
-class PlatformEmailTemplateTestView(APIView):
-    permission_classes = [IsAuthenticated, PlatformScopePermission]
-    scope_by_method = {"POST": "platform:templates:write"}
-
-    def post(self, request, purpose):
-        if purpose not in EmailTemplate.Purpose.values:
-            raise NotFound("Email template is unavailable.")
-        serializer = TemplateTestDeliverySerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        platform = request.auth.platform
-        template = (
-            EmailTemplate.objects.filter(platform=platform, purpose=purpose, status="draft")
-            .order_by("-version")
-            .first()
-        )
-        if template is None:
-            template = EmailTemplate.objects.filter(
-                platform=platform, purpose=purpose, status="active"
-            ).first()
-        if template is None:
-            subject, html_body = _default_template(purpose)
-            template = EmailTemplate(purpose=purpose, subject=subject, html=html_body, text="")
-        transaction.on_commit(
-            lambda: send_templated_email(
-                platform=platform,
-                purpose=purpose,
-                recipient=serializer.validated_data["recipient"],
-                action_url="https://iam.invalid/email-template-preview",
-                display_name="Preview User",
-                tenant_name="Preview Tenant",
-                template_override=template,
-            )
-        )
-        return Response(status=status.HTTP_202_ACCEPTED)
 
 
 class PlatformInvitationCollectionView(APIView):
@@ -192,15 +76,14 @@ class PlatformInvitationCollectionView(APIView):
                     return_url,
                     {"action": "invite", "platform": tenant.platform.slug, "token": token},
                 )
-                transaction.on_commit(
-                    lambda: send_templated_email(
-                        platform=tenant.platform,
-                        purpose=EmailTemplate.Purpose.INVITE,
-                        recipient=invitation.email,
-                        action_url=action_url,
-                        display_name=invitation.email,
-                        tenant_name=tenant.name,
-                    )
+                schedule_auth_email(
+                    platform=tenant.platform,
+                    purpose="invite",
+                    recipient=invitation.email,
+                    action_url=action_url,
+                    source=invitation,
+                    display_name=invitation.email,
+                    tenant_name=tenant.name,
                 )
         except IntegrityError as exc:
             raise ValidationError("Could not create invitation; refresh and retry.") from exc
@@ -223,9 +106,10 @@ class InvitationResendView(APIView):
     permission_classes = [IsAuthenticated, PlatformScopePermission]
     scope_by_method = {"POST": "platform:users:write"}
 
+    @transaction.atomic
     def post(self, request, invitation_id):
         invitation = get_object_or_404(
-            Invitation.objects.select_related("platform", "tenant"),
+            Invitation.objects.select_for_update().select_related("platform", "tenant"),
             pk=invitation_id,
             platform=request.auth.platform,
         )
@@ -240,15 +124,14 @@ class InvitationResendView(APIView):
                 invitation.return_url,
                 {"action": "invite", "platform": invitation.platform.slug, "token": token},
             )
-            transaction.on_commit(
-                lambda: send_templated_email(
-                    platform=invitation.platform,
-                    purpose=EmailTemplate.Purpose.INVITE,
-                    recipient=invitation.email,
-                    action_url=action_url,
-                    display_name=invitation.email,
-                    tenant_name=invitation.tenant.name,
-                )
+            schedule_auth_email(
+                platform=invitation.platform,
+                purpose="invite",
+                recipient=invitation.email,
+                action_url=action_url,
+                source=invitation,
+                display_name=invitation.email,
+                tenant_name=invitation.tenant.name,
             )
         return Response(self.serialize(invitation), status=status.HTTP_202_ACCEPTED)
 
@@ -312,16 +195,16 @@ class InvitationAcceptView(APIView):
                 ]
                 combined_role_ids = list(dict.fromkeys([*existing_role_ids, *role_ids]))
                 roles_changed = set(combined_role_ids) != set(existing_role_ids)
+                invalidations = []
                 if roles_changed:
-                    replace_tenant_roles(
+                    _, invalidations = replace_tenant_roles(
                         platform=invitation.platform,
                         tenant_id=invitation.tenant_id,
                         membership_id=membership.pk,
                         role_ids=combined_role_ids,
                     )
 
-                invalidations = []
-                if membership_created or roles_changed:
+                if membership_created and not roles_changed:
                     invalidations = record_authorization_change(
                         platform_id=invitation.platform_id,
                         user_ids=[request.user.pk],

@@ -8,7 +8,7 @@ La definición machine-readable versionada es [`openapi.yaml`](openapi.yaml), Op
 
 ## Principios
 
-- REST versionada por URL, recursos plurales, paginación cursor-based (default 25, máximo 100) y `application/problem+json` para errores.
+- REST versionada por URL, recursos plurales, paginación cursor-based (default 25, máximo 100) y `application/json` para errores con catálogo estable.
 - API de login público y administración de plataforma son superficies separadas. `Authorization: Bearer` representa exactamente un tipo de credencial según la ruta: token de servicio de plataforma o JWT de usuario; no aceptar el token alternativo como fallback.
 - Las rutas públicas reciben `platform_slug` para encontrar el tenant de identidad. Las rutas administrativas derivan plataforma del service credential y nunca confían en `platform_id` enviado por el caller.
 - Nombres de recursos/propiedades en `snake_case`. `Idempotency-Key` recomendado en creación de invitaciones/operaciones de reintento.
@@ -22,7 +22,7 @@ La definición machine-readable versionada es [`openapi.yaml`](openapi.yaml), Op
 | Access JWT de usuario | `Authorization: Bearer <JWT>` | Sesión y administración delegada de tenant | RS256; validar firma, issuer, audience, expiración, platform y tenant activo; validar membership y permiso reservado requerido. |
 | Refresh token | Cookie Secure/HttpOnly para browser; body para cliente nativo | Renovar sesión | Opaque, solo hash persistido, rotación en cada uso; nunca en URL. CSRF/origin check para browser. |
 
-Scopes iniciales de service credential: `platform:auth:exchange`, `platform:users:read`, `platform:users:write`, `platform:tenants:read`, `platform:tenants:write`, `platform:roles:read`, `platform:roles:write`, `platform:oauth:read`, `platform:oauth:write`, `platform:templates:read`, `platform:templates:write`, `platform:credentials:rotate`. Mínimo privilegio; cada endpoint exige scopes explícitos.
+Scopes iniciales de service credential: `platform:auth:exchange`, `platform:users:read`, `platform:users:write`, `platform:tenants:read`, `platform:tenants:write`, `platform:roles:read`, `platform:roles:write`, `platform:oauth:read`, `platform:oauth:write`, `platform:credentials:rotate`. Mínimo privilegio; cada endpoint exige scopes explícitos.
 
 En la tabla, `platform:users:read/write` representa dos scopes separados: GET exige `read`; POST/PATCH/DELETE exige `write`. La misma convención aplica a tenants y roles.
 
@@ -82,8 +82,6 @@ Durante F3, cada endpoint administrativo requiere el scope indicado y una creden
 | `GET, PUT /platform/tenants/{tenant_id}/memberships/{membership_id}/roles` | GET service credential `platform:roles:read` o JWT para la propia membership; PUT service credential `platform:roles:write` o JWT tenant admin delegado | Consultar o reemplazar los roles tenant-scoped. Validar ownership, tenant y membership activos, cardinalidad y `assignable_by_role_codes` en una transacción. |
 | `GET /platform/oauth/google` | `platform:oauth:read` | Devuelve configuración no sensible (modo central/propio, client ID, redirect URI); nunca devuelve secret. |
 | `PUT /platform/oauth/google` | `platform:oauth:write` | Configura modo central o credenciales propias; secret se sustituye explícitamente y cifra en reposo. |
-| `GET, PUT /platform/email-templates/{purpose}` | GET `platform:templates:read`; PUT `platform:templates:write` | Leer/validar/guardar borrador de `invite`, `verify_email` o `password_reset` con `subject`, `html` y `text` opcional. IAM valida variables contra su catálogo y escapa valores. Activar una versión validada es operación explícita. |
-| `POST /platform/email-templates/{purpose}/test-deliveries` | `platform:templates:write` | Envía una previsualización a destinatario autorizado sin token de acción real. |
 | `POST /platform/credentials` | `platform:credentials:rotate` | Crea credencial con scopes/expiración; secreto se devuelve una vez. Bootstrap inicial fuera de banda. |
 | `DELETE /platform/credentials/{credential_id}` | `platform:credentials:rotate` | Revoca credencial; no permite eliminar la última credencial activa sin crear otra primero. |
 
@@ -127,14 +125,14 @@ El refresh token se devuelve en JSON al backend BFF o cliente nativo. El BFF con
 
 ```json
 {
-  "type": "about:blank",
-  "title": "Unauthorized",
-  "status": 401,
-  "code": "invalid_credentials",
-  "detail": "The supplied credentials are invalid.",
-  "request_id": "<uuid>"
+  "code": "authentication_required",
+  "request_id": "trace-123",
+  "errors": {"detail": "Authentication credentials were not provided."}
 }
 ```
+
+El envelope es obligatorio; no existe opt-in de formato legado. Los errores de serializer se conservan anidados en `errors`, incluidos campos y listas. El header `X-Error-Code` repite el código y `X-Request-ID` coincide con `request_id`.
+
 
 | Status | Uso |
 |---|---|
@@ -155,3 +153,5 @@ El refresh token se devuelve en JSON al backend BFF o cliente nativo. El BFF con
 - No exponer permisos de platform-admin mediante JWT tenant ni confiar en roles/permissions decodificados sin validar firma y contexto.
 - Fijar límite de request/response, longitud máxima de correo/nombre/HTML y timeout de proveedores durante F2/F7/F8.
 - El contrato requiere revisión del primer consumidor antes de congelar nombres/cookies/CORS. Cambios de operaciones deben actualizar `openapi.yaml`, este documento y diagramas PlantUML afectados en el mismo cambio.
+
+El correo de autenticación usa exclusivamente outbox cifrado y Notification. La administración de plantillas de correo fue retirada de IAM antes del primer despliegue; ver ADR-0009.

@@ -18,6 +18,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--platform", required=True, help="Platform slug or UUID.")
+        parser.add_argument(
+            "--block", action="store_true", help="Block scope before restore/recovery."
+        )
 
     def handle(self, *args, **options):
         if not settings.IAM_OAUTH_ENCRYPTION_KEY:
@@ -28,11 +31,16 @@ class Command(BaseCommand):
                 platform = Platform.objects.get(pk=options["platform"])
             except (Platform.DoesNotExist, ValueError) as exc:
                 raise CommandError("Platform not found.") from exc
-        versions = list(
-            AuthorizationVersion.objects.filter(platform=platform)
-            .exclude(version=0)
-            .order_by("user_id")
-            .values("user_id", "version")
+        watermark = time.time_ns() // 1000
+        versions = (
+            []
+            if options["block"]
+            else list(
+                AuthorizationVersion.objects.filter(platform=platform)
+                .exclude(version=0)
+                .order_by("user_id")
+                .values("user_id", "version")
+            )
         )
         if len(versions) > 50000:
             raise CommandError(
@@ -42,13 +50,15 @@ class Command(BaseCommand):
             "schema_version": 1,
             "operation_id": str(uuid.uuid4()),
             "platform_id": str(platform.pk),
-            "watermark": int(time.time()),
+            "watermark": watermark,
             "versions": [
                 {"sub": str(row["user_id"]), "new_version": row["version"]} for row in versions
             ],
-            "complete": True,
+            "complete": not options["block"],
         }
         subscriptions = WebhookSubscription.objects.filter(platform=platform, is_active=True)
+        if not subscriptions.exists():
+            raise CommandError("No active webhook subscription; reconciliation was not delivered.")
         delivered = 0
         for subscription in subscriptions:
             try:
@@ -56,7 +66,9 @@ class Command(BaseCommand):
                     subscription.url,
                     payload,
                     subscription.encrypted_secret,
-                    "authorization.snapshot",
+                    "authorization.reconciliation_started"
+                    if options["block"]
+                    else "authorization.snapshot",
                 )
             except Exception as exc:
                 raise CommandError(

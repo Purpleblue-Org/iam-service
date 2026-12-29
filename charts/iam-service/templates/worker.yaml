@@ -57,6 +57,12 @@ spec:
         - name: outbox-worker
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           command: [python, manage.py, dispatch_authz_outbox, --loop]
+          livenessProbe:
+            exec:
+              command: [python, manage.py, check_worker, --worker, authz]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
           env:
             {{- range $name, $value := .Values.runtime }}
             - name: {{ $name }}
@@ -74,10 +80,14 @@ spec:
               value: /run/secrets/iam_jwt_private_key
             - name: IAM_OAUTH_ENCRYPTION_KEY_FILE
               value: /run/secrets/iam_oauth_encryption_key
-            - name: EMAIL_HOST_PASSWORD_FILE
-              value: /run/secrets/iam_smtp_password
+            - name: IAM_EMAIL_OUTBOX_KEY_FILE
+              value: /run/secrets/iam_email_outbox_key
+            - name: IAM_NOTIFICATION_CREDENTIAL_FILE
+              value: /run/secrets/iam_notification_credential
             - name: IAM_GOOGLE_CLIENT_SECRET_FILE
               value: /run/secrets/iam_google_client_secret
+            - name: IAM_GATEWAY_WEBHOOK_SECRET_FILE
+              value: /run/secrets/iam_gateway_webhook_secret
             - name: IAM_GATEWAY_EVENT_SECRET_FILE
               value: /run/secrets/iam_gateway_event_secret
             - name: IAM_JWT_PUBLIC_KEYS_DIR

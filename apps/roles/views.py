@@ -87,7 +87,10 @@ class RoleDetailView(GatewayMutationAPIView):
         return permissions
 
     def get_role(self, request, role_id):
-        return get_object_or_404(Role, pk=role_id, platform=request.auth.platform)
+        roles = Role.objects.all()
+        if request.method in {"PATCH", "DELETE"}:
+            roles = roles.select_for_update()
+        return get_object_or_404(roles, pk=role_id, platform=request.auth.platform)
 
     def get(self, request, role_id):
         return Response(
@@ -228,15 +231,11 @@ class PlatformUserRoleAssignmentView(GatewayMutationAPIView):
                     platform=request.auth.platform, user_id=user_id
                 ).values_list("role_id", flat=True)
             )
-            roles = replace_global_roles(
+            roles, invalidations = replace_global_roles(
                 platform=request.auth.platform,
                 user_id=user_id,
                 role_ids=serializer.validated_data["role_ids"],
                 request_id=request.request_id,
-            )
-            invalidations = record_authorization_change(
-                platform_id=request.auth.platform.pk,
-                user_ids=[user_id],
             )
             AuditEvent.objects.create(
                 platform=request.auth.platform,
@@ -367,16 +366,12 @@ class TenantMembershipRoleAssignmentView(GatewayMutationAPIView):
                     "role_id", flat=True
                 )
             )
-            roles = replace_tenant_roles(
+            roles, invalidations = replace_tenant_roles(
                 platform=platform,
                 tenant_id=tenant.pk,
                 membership_id=membership.pk,
                 role_ids=role_ids,
                 request_id=request.request_id,
-            )
-            invalidations = record_authorization_change(
-                platform_id=platform.pk,
-                user_ids=[membership.user_id],
             )
             AuditEvent.objects.create(
                 platform=platform,

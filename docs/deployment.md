@@ -19,7 +19,7 @@ python manage.py runserver
 2. Instalar `ops/backup/iam-backup.service`, `iam-backup.timer`, `backup-sys-alert@.service` y `backup-sys-alert`. Configurar el secreto `BACKUP_ALERT_WEBHOOK_URL` en GitHub; el workflow lo instala dentro del archivo protegido de backup. Las unidades usan `OnFailure` para enviar una alerta HTTPS compatible con `{\"text\": ...}` cuando falla una ejecución programada. El workflow creará y actualizará `/etc/iam-service/compose.env`, `backup-sys.env`, los archivos de secreto y las claves públicas JWT en cada despliegue. No se deben editar esos archivos manualmente.
 3. El DNS público debe apuntar al Nginx compartido del ambiente, que enruta al Gateway. IAM no configura `VIRTUAL_HOST`, no publica puertos del host y no despliega Nginx. Se conecta a la red privada `APP_BACKEND_NETWORK` compartida con el Gateway para que este atienda API y JWKS; PostgreSQL sigue aislado y sin puertos publicados.
 4. Aplicar lifecycle de 30 días al bucket R2. No marcar backups como operativos hasta confirmar una subida y recuperación reales.
-5. Validar SMTP en staging mediante `POST /api/v1/platform/email-templates/{purpose}/test-deliveries` con credencial de plataforma que tenga `platform:templates:write`; verificar recepción, remitente verificado y logs sin contenido sensible.
+5. Validar IAM → Notification con credencial exclusiva, plantillas activas y proveedor configurado en Notification. Emitir una acción sintética y consultar `auth_email_status --operation <uuid>`; confirmar expiración y ausencia de contenido sensible en logs.
 6. El workflow ejecuta el job `pre-deploy-backup` antes del job de despliegue. El despliegue depende de su éxito; el mismo lock de `BACKUP_LOCK_FILE` serializa los backups y la migración. En una operación manual en el host, construir y desplegar después del respaldo bloqueante. Se detiene el web antes de migrar para evitar tráfico durante un cambio de esquema; planificar una ventana breve de mantenimiento:
 
 ```sh
@@ -81,7 +81,7 @@ Configura estos **Secrets** en el mismo environment:
 - SSH y PostgreSQL: `DEPLOY_SSH_PRIVATE_KEY`, `POSTGRES_PASSWORD`.
 - Backup-sys: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `BACKUP_ALERT_WEBHOOK_URL` (URL HTTPS privada; no la guardes en variables ni en el repositorio).
 - Django y firma: `DJANGO_SECRET_KEY`, `IAM_JWT_PRIVATE_KEY`, `IAM_OAUTH_ENCRYPTION_KEY`.
-- Integraciones: `IAM_GATEWAY_EVENT_SECRET`, `EMAIL_HOST_PASSWORD`, `IAM_GOOGLE_CLIENT_SECRET`.
+- Integraciones: `IAM_GATEWAY_EVENT_SECRET`, `IAM_GATEWAY_WEBHOOK_SECRET`, `IAM_EMAIL_OUTBOX_KEY`, `IAM_NOTIFICATION_CREDENTIAL`, `IAM_GOOGLE_CLIENT_SECRET`.
 - Backup R2: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
 
 Usa credenciales aleatorias/de mínimo privilegio. `POSTGRES_PASSWORD` debe tener al menos 24 caracteres. Las claves privadas y otros valores multilínea deben guardarse como secretos multilínea sin codificarlos adicionalmente.
@@ -96,7 +96,7 @@ El workflow de IAM instala su configuración desde GitHub, construye la imagen, 
 
 ## Secretos y claves
 
-- No guardar `.env.production`, `compose.env`, contraseñas SMTP/PostgreSQL, claves RSA privadas, clave Fernet OAuth ni claves R2 en Git o dentro de la imagen.
+- No guardar `.env.production`, `compose.env`, credencial Notification/password PostgreSQL, claves RSA privadas, clave Fernet OAuth ni claves R2 en Git o dentro de la imagen.
 - `IAM_GATEWAY_EVENT_URLS` no lo consumen la aplicación ni Compose y se eliminó de `.env.production.example`; el workflow no lo instala.
 - Restringir `POSTGRES_PASSWORD` en el archivo Compose env a la cuenta de despliegue. La interfaz actual de backup-sys lee una variable del contenedor PostgreSQL; por eso el contenedor DB recibe ese valor como environment.
 - Conservar copia protegida de recuperación de clave JWT y clave maestra OAuth separada de la VM. La pérdida de clave OAuth impide descifrar secretos propios de plataformas; rotarla requiere procedimiento de re-encriptación.
@@ -132,7 +132,7 @@ La clave Fernet cifra credenciales OAuth propias de plataformas. El servicio aú
 
 ## Estado de validación
 
-El repositorio contiene configuración base y runbooks. No se han desplegado recursos, cargado credenciales, validado Google/SMTP, configurado R2 ni ejecutado un restore; esos pasos requieren acceso a la VM y cuentas externas.
+El repositorio contiene configuración base y runbooks. No se han desplegado recursos, cargado credenciales, validado Google/Notification, configurado R2 ni ejecutado un restore; esos pasos requieren acceso a la VM y cuentas externas.
 
 ## Instancias aisladas por plataforma
 
@@ -143,3 +143,8 @@ La action espera configuración no secreta en `deployment_config_json`; sus clav
 Para habilitar backup periódico de una instancia de plataforma, instala `ops/backup/iam-backup@.service` y `ops/backup/iam-backup@.timer` en `/etc/systemd/system/`, crea `/var/backups/purpleblue-iam/<deployment_id>` con propietario `iam-deploy:docker`, ejecuta `systemctl daemon-reload` y habilita `iam-backup@<deployment_id>.timer`. Configura ese mismo path como `BACKUP_DIR`. La action ejecuta el backup `pre-deploy` antes de cambiar `current` y migrar. Si una migración o readiness falla, puede dejar la app detenida; la recuperación de datos es manual para evitar asumir compatibilidad retroactiva de migraciones.
 
 El despliegue siempre lo inicia un workflow externo; IAM no tiene despacho propio de producción. El caller elige el SHA y debe hacer que el job de despliegue dependa del backup `pre-deploy`. Los cambios integrados en IAM no despliegan automáticamente el servicio. Los despliegues y backups comparten un lock por instalación para evitar migraciones concurrentes.
+
+
+## Instalación inicial sin datos productivos
+
+El runtime IAM ya no admite SMTP ni endpoints de email templates. Crear la clave Fernet exclusiva del outbox y la credencial M2M de Notification autorizada a las plataformas IAM, con `notification:auth-email:send`. El secreto de transporte Gateway es obligatorio e independiente de la firma interna del evento. Configurar los archivos y `IAM_NOTIFICATION_BASE_URL` en el bundle, y crear ambos secretos en el GitHub Environment del caller actualizado. Compose y Helm arrancan `auth-email-outbox-worker` además de `authz-outbox-worker`, cada uno con su probe. Configuración inválida del origen/credencial/clave impide arrancar producción. No hay proceso de migración de plantillas/datos SMTP: la migración 0004 elimina esas tablas; las plantillas nuevas se administran en Notification.

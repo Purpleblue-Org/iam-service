@@ -12,7 +12,7 @@
 | Robo o reproducción de credenciales | Passwords y tokens de acción se almacenan como hashes; access JWT es de vida corta; refresh y tickets son rotatorios/de un solo uso. Service credentials se muestran una vez y se revocan por API. | Proteger claves privadas y secretos montados en el host; practicar rotación y recuperación fuera de banda. |
 | Falsificación o confusión de login Google | Validación de state, nonce, issuer, audience, firma y expiración; identidad por `platform/provider/sub`; autoenlace limitado a emails verificados; PKCE separado en el intercambio IAM↔Google y el handoff a la aplicación. | Falta completar el login real en staging con el callback y credenciales registrados en Google (F6.8). |
 | Abuso de login, reset, invitación u OAuth | Throttles persistidos en PostgreSQL y compartidos entre réplicas; respuestas de reset/verificación no revelan existencia de cuenta. | Confirmar límites bajo carga y revisar alertas ante abuso en producción. |
-| XSS o phishing en plantillas de correo | Variables acotadas, escape contextual, enlaces/callbacks construidos por IAM, redirects allowlisted y remitente central. | Validar entrega y reputación del dominio mediante el SMTP elegido (F7.7). |
+| XSS o phishing en plantillas de correo | Variables acotadas, escape contextual, enlaces/callbacks construidos por IAM, redirects allowlisted y remitente central. | Validar entrega, escape y reputación del dominio en Notification (F7.7). |
 | Exposición por logs | Logs JSON incluyen método, path sin query string, estado, duración y request ID; no registran body, headers, tokens ni contraseñas. | Mantener el acceso y la retención de logs del host bajo control; validar excepciones ante incidentes reales. |
 | Compromiso de secretos de runtime | Compose secrets desde archivos protegidos; DB no publica puerto en el Compose de producción; IAM solo publica HTTP en loopback para el proxy. | Docker/Compose y el grupo `docker` equivalen a privilegio root. Limitar operadores y permisos de archivos; no desplegar con valores de ejemplo. |
 | Pérdida o robo de respaldos | Runner configurado para R2 con prefijo por ambiente, retención local limitada y restore documentado. | R2, lifecycle, identidad de mínimo privilegio, alerta y restore no se han configurado ni ensayado en VM (F8.7–F8.10). El backup contiene datos personales y hashes. |
@@ -27,7 +27,7 @@ El Gateway recibe el tráfico HTTPS público y accede a IAM por la red privada `
 
 ## Pendientes operativos de aceptación
 
-1. Probar autenticación Google y entrega SMTP con credenciales reales de staging.
+1. Probar autenticación Google y entrega por Notification con credenciales reales de staging.
 2. Publicar y fijar una versión inmutable de backup-sys; instalarla en la VM.
 3. Configurar bucket/credenciales R2 de mínimo privilegio y lifecycle de 30 días.
 4. Conectar fallo de systemd a un canal de alertas y confirmar que `pre-deploy` detiene la release ante error.

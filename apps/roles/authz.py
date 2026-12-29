@@ -6,12 +6,24 @@ import json
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils import timezone
 
 from apps.roles.models import AuthorizationInvalidationOutbox, AuthorizationVersion
 
 EVENT_BATCH_SIZE = 5000
+
+
+def signed_event(event: dict) -> dict:
+    """Sign the stable v1 payload for both synchronous and asynchronous delivery."""
+    unsigned = {key: event[key] for key in ("schema_version", "operation_id", "changes")}
+    canonical = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    secret = settings.IAM_GATEWAY_EVENT_SECRET
+    if not secret:
+        raise ImproperlyConfigured("IAM_GATEWAY_EVENT_SECRET is required to sign invalidations.")
+    signature = hmac.new(secret.encode(), canonical, hashlib.sha256).hexdigest()
+    return {**unsigned, "signature": signature}
 
 
 def current_authorization_version(*, platform_id, user_id) -> int:
@@ -50,7 +62,6 @@ def record_authorization_change(*, platform_id, user_ids) -> list[dict]:
     if not batches:
         batches = [[]]
     events = []
-    secret = settings.IAM_GATEWAY_EVENT_SECRET
     from apps.platforms.models import WebhookSubscription
     from apps.roles.models import WebhookDelivery
 
@@ -60,13 +71,7 @@ def record_authorization_change(*, platform_id, user_ids) -> list[dict]:
             "operation_id": str(uuid.uuid4()),
             "changes": batch,
         }
-        canonical = json.dumps(unsigned, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        signature = (
-            hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
-            if secret
-            else ""
-        )
-        event = {**unsigned, "signature": signature}
+        event = signed_event(unsigned)
         outbox = AuthorizationInvalidationOutbox.objects.create(
             operation_id=event["operation_id"],
             event_payload=unsigned,
@@ -81,7 +86,7 @@ def record_authorization_change(*, platform_id, user_ids) -> list[dict]:
         WebhookDelivery.objects.bulk_create(deliveries)
         if not deliveries:
             AuthorizationInvalidationOutbox.objects.filter(pk=outbox.pk).update(
-                delivered_at=timezone.now()
+                last_error_code="no_active_subscription"
             )
         events.append(event)
     return events

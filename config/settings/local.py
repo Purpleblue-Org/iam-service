@@ -17,8 +17,17 @@ if not (os.environ.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD
         "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}  # noqa: F405
     }
 
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "IAM Service <no-reply@localhost>")
 IAM_OAUTH_ENCRYPTION_KEY = (
     _BASE_OAUTH_ENCRYPTION_KEY or "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+)
+
+IAM_EMAIL_OUTBOX_KEY = read_secret(  # noqa: F405
+    "IAM_EMAIL_OUTBOX_KEY", default="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+)
+
+IAM_GATEWAY_EVENT_SECRET = read_secret(  # noqa: F405
+    "IAM_GATEWAY_EVENT_SECRET", default="local-development-event-secret-only"
+)
+IAM_GATEWAY_WEBHOOK_SECRET = read_secret(  # noqa: F405
+    "IAM_GATEWAY_WEBHOOK_SECRET", default="local-development-transport-secret-only"
 )

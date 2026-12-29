@@ -2,6 +2,8 @@
 
 IAM conserva la fuente de verdad de permisos. Los Gateway validan JWT localmente y consultan Redis para comprobar el mínimo `authz_version`; no llaman a IAM en cada request.
 
+El contrato normativo actualizado, incluidos payloads, ACK, barreras y readiness por plataforma, está en [IAM/Gateway v1](../../../docs/iam-gateway-contract.md). La matriz de efectos está en [mutation-effects.md](mutation-effects.md). Esta página conserva el contexto de la integración IAM.
+
 ## Claims y contador
 
 Todos los access JWT de `apps/tokens/keys.py` llevan `authz_version`, un entero monótono por `(platform_id, sub)`. El token también conserva `iss`, `sub`, `aud`, `iat`, `exp`, `platform_id`, `tenant_id` y `permissions`. Login, refresh rotatorio y cambio de tenant usan la misma función de emisión y generan el claim.
@@ -39,7 +41,7 @@ Las APIs directas de escritura de roles/asignaciones no aceptan llamadas sin HMA
 
 Cada plataforma registra destinos independientes en `POST /api/v1/platform/webhooks`; la colección requiere `platform:webhooks:read` y su escritura requiere `platform:webhooks:write`. El alta devuelve un secreto aleatorio una sola vez. El secreto se cifra en la base de datos con `IAM_OAUTH_ENCRYPTION_KEY`; se puede rotar con `POST /api/v1/platform/webhooks/{id}` y desactivar con `PATCH {"is_active": false}`. Una URL solo acepta HTTPS público, sin credenciales, query ni fragmento; no se siguen redirecciones.
 
-`AuthorizationInvalidationOutbox` y las filas `WebhookDelivery` se crean en la misma transacción que la mutación. Cada entrega queda ligada a una suscripción de la misma plataforma; reintentos e historial se registran por destino. Las plataformas sin suscripciones no generan entregas externas. Cada evento usa el mismo `operation_id` como identificador idempotente. El cuerpo JSON se firma con el secreto de esa suscripción:
+`AuthorizationInvalidationOutbox` y las filas `WebhookDelivery` se crean en la misma transacción que la mutación. Cada entrega queda ligada a una suscripción de la misma plataforma; reintentos e historial se registran por destino. Las plataformas sin suscripciones dejan el evento pendiente con `no_active_subscription`; el worker crea entregas al provisionar un destino. Una suscripción inactiva nunca se marca entregada por omitir el envío. Cada evento usa el mismo `operation_id` como identificador idempotente. El cuerpo JSON se firma con el secreto de esa suscripción:
 
 ```text
 X-IAM-Timestamp: <epoch-seconds>
@@ -49,7 +51,7 @@ X-IAM-Timestamp: <epoch-seconds>
 X-IAM-Signature: sha256=<hex-HMAC-SHA256(webhook_secret, timestamp + "." + raw_body)>
 ```
 
-El receptor debe validar la firma en tiempo constante, rechazar timestamps fuera de una ventana corta y deduplicar por `X-IAM-Event-Id`. Los webhooks son al menos una vez; el consumidor debe ser idempotente. La respuesta síncrona `authz_invalidations` se mantiene para que el Gateway aplique la invalidación antes de responder la mutación.
+El evento conserva también la firma interna `signature`, generada de nuevo al despachar. El receptor debe validar la firma en tiempo constante, rechazar timestamps fuera de una ventana corta y deduplicar por `X-IAM-Event-Id`. El ACK exige 2xx con `operation_id` idéntico y `applied: true` después de WAITAOF, o `reconciled: true` para snapshots. Los webhooks son al menos una vez; el consumidor debe ser idempotente. La respuesta síncrona `authz_invalidations` se mantiene para que el Gateway aplique la invalidación antes de responder la mutación.
 
 Tras reiniciar, restaurar o cambiar el primario Redis, ejecuta:
 
@@ -57,10 +59,10 @@ Tras reiniciar, restaurar o cambiar el primario Redis, ejecuta:
 docker compose -f docker-compose.production.yml exec web python manage.py reconcile_gateway_authz --platform <slug>
 ```
 
-El comando envía una snapshot `authorization.snapshot` con las versiones vigentes solo a los webhooks activos de esa plataforma. El receptor debe aplicar cada versión por máximo para impedir que una entrega atrasada la reduzca.
+Antes de restore, `reconcile_gateway_authz --platform <slug> --block` publica una barrera que bloquea el ámbito. Tras restore, repetir bloqueo bajo ingreso cerrado antes de confiar en Redis restaurado. El comando sin `--block` envía una snapshot `authorization.snapshot` con las versiones vigentes solo a los webhooks activos de esa plataforma. El receptor debe aplicar cada versión por máximo para impedir que una entrega atrasada la reduzca.
 
 ## Configuración
 
-No hay destinos webhook globales en `.env.production`; se gestionan por plataforma mediante la API. `IAM_GATEWAY_EVENT_SECRET_FILE` sigue protegiendo las mutaciones entrantes firmadas por el Gateway. `IAM_GATEWAY_EVENT_TIMEOUT_SECONDS` configura el timeout de entrega. IAM y sus consumidores deben tener salida de red HTTPS hacia los destinos registrados. Conserva `IAM_OAUTH_ENCRYPTION_KEY`: perder o cambiar esta clave sin migrar los valores cifrados impide descifrar los secretos de webhook y credenciales OAuth existentes.
+El comando `configure_gateway_webhook` provisiona el secreto de transporte `IAM_GATEWAY_WEBHOOK_SECRET` (obligatorio y separado del secreto interno), que debe coincidir con `iam_webhook_secret` en Gateway. No hay destinos webhook globales en `.env.production`; se gestionan por plataforma mediante la API. `IAM_GATEWAY_EVENT_SECRET_FILE` sigue protegiendo las mutaciones entrantes firmadas por el Gateway. `IAM_GATEWAY_EVENT_TIMEOUT_SECONDS` configura el timeout de entrega. IAM y sus consumidores deben tener salida de red HTTPS hacia los destinos registrados. Conserva `IAM_OAUTH_ENCRYPTION_KEY`: perder o cambiar esta clave sin migrar los valores cifrados impide descifrar los secretos de webhook y credenciales OAuth existentes.
 
 La migración `roles.0004_authorization_version_outbox` crea los contadores, el outbox y el registro idempotente. En producción se aplica con el proceso normal de migraciones antes de habilitar las rutas protegidas. Los JWT previamente emitidos no tienen `authz_version`; los consumidores los rechazan y el cliente debe renovarlos contra IAM.

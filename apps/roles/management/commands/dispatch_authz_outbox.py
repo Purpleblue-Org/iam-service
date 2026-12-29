@@ -5,11 +5,13 @@ import hmac
 import http.client
 import json
 import logging
+import signal
 import socket
 import ssl
 import time
 import uuid
 from datetime import timedelta
+from threading import Event
 
 from cryptography.fernet import Fernet
 from django.conf import settings
@@ -18,7 +20,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.common.worker_health import heartbeat
 from apps.platforms.webhooks import resolve_webhook_destination
+from apps.roles.authz import signed_event
 from apps.roles.models import AuthorizationInvalidationOutbox, WebhookDelivery
 
 logger = logging.getLogger(__name__)
@@ -49,19 +53,53 @@ class Command(BaseCommand):
             raise CommandError("Configure IAM_OAUTH_ENCRYPTION_KEY to decrypt webhook secrets.")
         if options["batch_size"] < 1 or options["batch_size"] > 500:
             raise CommandError("batch-size must be between 1 and 500.")
-        while True:
-            delivered, failed = self.dispatch_batch(options["batch_size"])
-            if delivered or failed:
-                self.stdout.write(
-                    f"Delivered {delivered}; retry scheduled for {failed} webhook(s)."
+        stopped = Event()
+        previous = {}
+        try:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                previous[sig] = signal.signal(sig, lambda *_: stopped.set())
+            while not stopped.is_set():
+                heartbeat("authz")
+                delivered, failed = self.dispatch_batch(
+                    options["batch_size"], stopped.is_set, lambda: heartbeat("authz")
                 )
-            if not options["loop"]:
-                return
-            if not delivered and not failed:
-                time.sleep(max(0.2, options["sleep_seconds"]))
+                if delivered or failed:
+                    self.stdout.write(
+                        f"Delivered {delivered}; retry scheduled for {failed} webhook(s)."
+                    )
+                if not options["loop"]:
+                    return
+                if not delivered and not failed:
+                    stopped.wait(max(0.2, options["sleep_seconds"]))
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
 
-    def dispatch_batch(self, batch_size: int) -> tuple[int, int]:
+    def dispatch_batch(
+        self, batch_size: int, stopping=lambda: False, beat=lambda: None
+    ) -> tuple[int, int]:
         now, token = timezone.now(), uuid.uuid4()
+        # A newly provisioned destination can recover events created without one.
+        from apps.platforms.models import WebhookSubscription
+
+        orphans = (
+            AuthorizationInvalidationOutbox.objects.filter(
+                delivered_at__isnull=True,
+                deliveries__isnull=True,
+                platform__webhooks__is_active=True,
+            )
+            .distinct()
+            .order_by("created_at")[:batch_size]
+        )
+        for event in orphans:
+            for subscription in WebhookSubscription.objects.filter(
+                platform_id=event.platform_id, is_active=True
+            ):
+                WebhookDelivery.objects.get_or_create(
+                    event=event,
+                    subscription=subscription,
+                    defaults={"next_attempt_at": now},
+                )
         with transaction.atomic():
             rows = list(
                 WebhookDelivery.objects.select_for_update(skip_locked=True)
@@ -75,13 +113,23 @@ class Command(BaseCommand):
             )
         delivered = failed = 0
         for row in rows:
+            beat()
+            owned = WebhookDelivery.objects.filter(pk=row.pk, claim_token=token)
+            if stopping():
+                owned.update(claim_token=None, claimed_until=None)
+                continue
+            if not owned.filter(claimed_until__gt=timezone.now()).update(
+                claimed_until=timezone.now() + timedelta(minutes=2)
+            ):
+                continue
             try:
-                if row.subscription.is_active:
-                    self._post_event(
-                        row.subscription.url,
-                        row.event.event_payload,
-                        row.subscription.encrypted_secret,
-                    )
+                if not row.subscription.is_active:
+                    raise RuntimeError("subscription_inactive")
+                self._post_event(
+                    row.subscription.url,
+                    signed_event(row.event.event_payload),
+                    row.subscription.encrypted_secret,
+                )
                 WebhookDelivery.objects.filter(pk=row.pk, claim_token=token).update(
                     attempts=row.attempts + 1,
                     delivered_at=timezone.now(),
@@ -150,6 +198,15 @@ class Command(BaseCommand):
                 response = connection.getresponse()
                 if not 200 <= response.status < 300:
                     raise RuntimeError(f"webhook_http_{response.status}")
+                acknowledgment = json.loads(response.read(4097))
+                expected = "reconciled" if event_type == "authorization.snapshot" else "applied"
+                if event_type == "authorization.reconciliation_started":
+                    expected = "blocked"
+                if (
+                    acknowledgment.get("operation_id") != event["operation_id"]
+                    or acknowledgment.get(expected) is not True
+                ):
+                    raise RuntimeError("webhook_invalid_acknowledgment")
                 return
             except (OSError, http.client.HTTPException) as exc:
                 last_error = exc

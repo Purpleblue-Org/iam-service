@@ -114,6 +114,7 @@ PASSWORD_HASHERS = [
 
 IAM_ACCESS_TOKEN_TTL_SECONDS = int(os.environ.get("IAM_ACCESS_TOKEN_TTL_SECONDS", "900"))
 IAM_GATEWAY_EVENT_SECRET = read_secret("IAM_GATEWAY_EVENT_SECRET", default="")
+IAM_GATEWAY_WEBHOOK_SECRET = read_secret("IAM_GATEWAY_WEBHOOK_SECRET", default="")
 IAM_GATEWAY_EVENT_TIMEOUT_SECONDS = int(os.environ.get("IAM_GATEWAY_EVENT_TIMEOUT_SECONDS", "5"))
 IAM_SESSION_TTL_SECONDS = int(os.environ.get("IAM_SESSION_TTL_SECONDS", str(30 * 24 * 60 * 60)))
 IAM_JWT_ISSUER = os.environ.get("IAM_JWT_ISSUER", "http://localhost:8000")
@@ -121,18 +122,13 @@ IAM_JWT_ACTIVE_KID = os.environ.get("IAM_JWT_ACTIVE_KID", "local")
 IAM_JWT_PRIVATE_KEY_FILE = os.environ.get("IAM_JWT_PRIVATE_KEY_FILE")
 IAM_JWT_PUBLIC_KEYS_DIR = os.environ.get("IAM_JWT_PUBLIC_KEYS_DIR")
 IAM_OAUTH_ENCRYPTION_KEY = read_secret("IAM_OAUTH_ENCRYPTION_KEY", default=None)
+IAM_EMAIL_OUTBOX_KEY = read_secret("IAM_EMAIL_OUTBOX_KEY", default="")
+IAM_NOTIFICATION_BASE_URL = os.environ.get("IAM_NOTIFICATION_BASE_URL", "")
+IAM_NOTIFICATION_CREDENTIAL = read_secret("IAM_NOTIFICATION_CREDENTIAL", default="")
+IAM_EMAIL_LOCALE = os.environ.get("IAM_EMAIL_LOCALE", "en")
 IAM_GOOGLE_CLIENT_ID = os.environ.get("IAM_GOOGLE_CLIENT_ID", "")
 IAM_GOOGLE_CLIENT_SECRET = read_secret("IAM_GOOGLE_CLIENT_SECRET", default="")
 IAM_GOOGLE_CALLBACK_URL = os.environ.get("IAM_GOOGLE_CALLBACK_URL", "")
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = read_secret("EMAIL_HOST_PASSWORD", default="")
-EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=True)
-EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", default=False)
-EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "8"))
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "")
 IAM_LOGIN_RATE_LIMITS = {
     "ip": (30, 60),
     "platform": (600, 60),
@@ -148,6 +144,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "apps.common.exceptions.api_exception_handler",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools==75.8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -21,6 +21,7 @@ dependencies = [
 dev = [
     "ruff>=0.11,<1",
     "PyYAML>=6,<7",
+    "openapi-spec-validator==0.7.2",
 ]
 
 [tool.setuptools.packages.find]

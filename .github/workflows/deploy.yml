@@ -87,8 +87,10 @@ jobs:
           django_secret_key: ${{ secrets.DJANGO_SECRET_KEY }}
           iam_jwt_private_key: ${{ secrets.IAM_JWT_PRIVATE_KEY }}
           iam_oauth_encryption_key: ${{ secrets.IAM_OAUTH_ENCRYPTION_KEY }}
+          iam_gateway_webhook_secret: ${{ secrets.IAM_GATEWAY_WEBHOOK_SECRET }}
           iam_gateway_event_secret: ${{ secrets.IAM_GATEWAY_EVENT_SECRET }}
-          email_host_password: ${{ secrets.EMAIL_HOST_PASSWORD }}
+          iam_email_outbox_key: ${{ secrets.IAM_EMAIL_OUTBOX_KEY }}
+          iam_notification_credential: ${{ secrets.IAM_NOTIFICATION_CREDENTIAL }}
           iam_google_client_secret: ${{ secrets.IAM_GOOGLE_CLIENT_SECRET }}
           aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}

@@ -4,41 +4,6 @@ from django.db import models
 from django.db.models import Q
 
 
-class EmailTemplate(models.Model):
-    class Purpose(models.TextChoices):
-        INVITE = "invite", "Invitation"
-        VERIFY_EMAIL = "verify_email", "Verify email"
-        PASSWORD_RESET = "password_reset", "Password reset"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    platform = models.ForeignKey("platforms.Platform", on_delete=models.PROTECT)
-    purpose = models.CharField(max_length=24, choices=Purpose.choices)
-    version = models.PositiveIntegerField()
-    subject = models.CharField(max_length=200)
-    html = models.TextField()
-    text = models.TextField(blank=True)
-    status = models.CharField(max_length=16, default="draft")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "iam_email_templates"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["platform", "purpose", "version"], name="uq_iam_email_template_version"
-            ),
-            models.UniqueConstraint(
-                fields=["platform", "purpose"],
-                condition=Q(status="active"),
-                name="uq_iam_active_email_template",
-            ),
-            models.CheckConstraint(
-                condition=Q(status__in=["draft", "active", "archived"]),
-                name="ck_iam_email_template_status",
-            ),
-        ]
-
-
 class EmailAction(models.Model):
     class Purpose(models.TextChoices):
         VERIFY_EMAIL = "verify_email", "Verify email"
@@ -105,15 +70,38 @@ class Invitation(models.Model):
         ]
 
 
-class EmailDelivery(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+class AuthEmailOutbox(models.Model):
+    operation_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     platform = models.ForeignKey("platforms.Platform", on_delete=models.PROTECT)
-    purpose = models.CharField(max_length=24)
-    recipient_hash = models.CharField(max_length=64)
-    result = models.CharField(max_length=16)
-    reason_code = models.CharField(max_length=48, blank=True)
+    action = models.ForeignKey(EmailAction, null=True, on_delete=models.PROTECT)
+    invitation = models.ForeignKey(Invitation, null=True, on_delete=models.PROTECT)
+    token_hash = models.CharField(max_length=64)
+    encrypted_payload = models.TextField()
+    expires_at = models.DateTimeField()
+    request_id = models.CharField(max_length=128, blank=True)
+    state = models.CharField(max_length=16, default="pending")
+    notification_id = models.UUIDField(null=True)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField()
+    claim_token = models.UUIDField(null=True)
+    claimed_until = models.DateTimeField(null=True)
+    last_error_code = models.CharField(max_length=48, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = "iam_email_deliveries"
-        indexes = [models.Index(fields=["platform", "created_at"], name="ix_iam_email_delivery")]
+        db_table = "iam_auth_email_outbox"
+        indexes = [models.Index(fields=["state", "next_attempt_at"], name="ix_iam_auth_email_due")]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(state__in=["pending", "accepted", "expired"]),
+                name="ck_iam_auth_email_state",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(action__isnull=False, invitation__isnull=True)
+                    | Q(action__isnull=True, invitation__isnull=False)
+                ),
+                name="ck_iam_auth_email_source",
+            ),
+        ]

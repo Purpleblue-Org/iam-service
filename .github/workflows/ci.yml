@@ -10,15 +10,32 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: iam_test
+          POSTGRES_USER: iam_test
+          POSTGRES_PASSWORD: disposable-test-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U iam_test -d iam_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test_postgres
+      POSTGRES_DB: iam_test
+      POSTGRES_USER: iam_test
+      POSTGRES_PASSWORD: disposable-test-password
+      POSTGRES_HOST: 127.0.0.1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: constraints.txt
       - name: Install project and development tools
-        run: python -m pip install -e '.[dev]'
+        run: python -m pip install -c constraints.txt -e '.[dev]'
       - name: Lint
         run: ruff check .
       - name: Check formatting
@@ -31,3 +48,13 @@ jobs:
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
         run: python manage.py makemigrations --check --dry-run
+      - name: Apply all PostgreSQL migrations
+        run: python manage.py migrate --noinput
+      - name: Django tests on PostgreSQL (guards and locks enabled)
+        run: python manage.py test --noinput
+      - name: Validate OpenAPI
+        run: python -m openapi_spec_validator docs/openapi.yaml
+      - name: Build image
+        run: docker build --build-arg VCS_REF=${{ github.sha }} -t iam-service:ci .
+      - name: Image system checks
+        run: docker run --rm -e DJANGO_SETTINGS_MODULE=config.settings.test iam-service:ci python manage.py check

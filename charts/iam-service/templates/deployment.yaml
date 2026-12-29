@@ -87,10 +87,14 @@ spec:
               value: /run/secrets/iam_jwt_private_key
             - name: IAM_OAUTH_ENCRYPTION_KEY_FILE
               value: /run/secrets/iam_oauth_encryption_key
-            - name: EMAIL_HOST_PASSWORD_FILE
-              value: /run/secrets/iam_smtp_password
+            - name: IAM_EMAIL_OUTBOX_KEY_FILE
+              value: /run/secrets/iam_email_outbox_key
+            - name: IAM_NOTIFICATION_CREDENTIAL_FILE
+              value: /run/secrets/iam_notification_credential
             - name: IAM_GOOGLE_CLIENT_SECRET_FILE
               value: /run/secrets/iam_google_client_secret
+            - name: IAM_GATEWAY_WEBHOOK_SECRET_FILE
+              value: /run/secrets/iam_gateway_webhook_secret
             - name: IAM_GATEWAY_EVENT_SECRET_FILE
               value: /run/secrets/iam_gateway_event_secret
             - name: IAM_JWT_PUBLIC_KEYS_DIR
@@ -139,10 +143,14 @@ spec:
                 path: iam_jwt_private_key
               - key: {{ .Values.secrets.keys.oauthEncryptionKey }}
                 path: iam_oauth_encryption_key
-              - key: {{ .Values.secrets.keys.smtpPassword }}
-                path: iam_smtp_password
+              - key: {{ .Values.secrets.keys.emailOutboxKey }}
+                path: iam_email_outbox_key
+              - key: {{ .Values.secrets.keys.notificationCredential }}
+                path: iam_notification_credential
               - key: {{ .Values.secrets.keys.googleClientSecret }}
                 path: iam_google_client_secret
+              - key: {{ .Values.secrets.keys.gatewayWebhookSecret }}
+                path: iam_gateway_webhook_secret
               - key: {{ .Values.secrets.keys.gatewayEventSecret }}
                 path: iam_gateway_event_secret
         - name: jwt-public-keys

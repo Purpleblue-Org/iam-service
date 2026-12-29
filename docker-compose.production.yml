@@ -32,20 +32,17 @@ services:
       DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
       IAM_JWT_PRIVATE_KEY_FILE: /run/secrets/iam_jwt_private_key
       IAM_OAUTH_ENCRYPTION_KEY_FILE: /run/secrets/iam_oauth_encryption_key
-      EMAIL_HOST_PASSWORD_FILE: /run/secrets/iam_smtp_password
-      EMAIL_HOST: ${EMAIL_HOST:-smtp.resend.com}
-      EMAIL_PORT: ${EMAIL_PORT:-587}
-      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-resend}
-      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
-      EMAIL_USE_SSL: ${EMAIL_USE_SSL:-false}
-      EMAIL_TIMEOUT: ${EMAIL_TIMEOUT:-8}
-      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:?set DEFAULT_FROM_EMAIL}
+      IAM_EMAIL_OUTBOX_KEY_FILE: /run/secrets/iam_email_outbox_key
+      IAM_NOTIFICATION_CREDENTIAL_FILE: /run/secrets/iam_notification_credential
+      IAM_NOTIFICATION_BASE_URL: ${IAM_NOTIFICATION_BASE_URL:?set IAM_NOTIFICATION_BASE_URL}
+      IAM_EMAIL_LOCALE: ${IAM_EMAIL_LOCALE:-en}
       IAM_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/iam_google_client_secret
       IAM_GOOGLE_CLIENT_ID: ${IAM_GOOGLE_CLIENT_ID:-}
       IAM_GOOGLE_CALLBACK_URL: ${IAM_GOOGLE_CALLBACK_URL:?set IAM_GOOGLE_CALLBACK_URL}
       IAM_JWT_ISSUER: ${IAM_JWT_ISSUER:?set IAM_JWT_ISSUER}
       IAM_JWT_ACTIVE_KID: ${IAM_JWT_ACTIVE_KID:?set IAM_JWT_ACTIVE_KID}
       IAM_GATEWAY_EVENT_SECRET_FILE: /run/secrets/iam_gateway_event_secret
+      IAM_GATEWAY_WEBHOOK_SECRET_FILE: /run/secrets/iam_gateway_webhook_secret
       IAM_GATEWAY_EVENT_TIMEOUT_SECONDS: ${IAM_GATEWAY_EVENT_TIMEOUT_SECONDS:-5}
       DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
       SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-31536000}
@@ -55,9 +52,11 @@ services:
       - django_secret_key
       - iam_jwt_private_key
       - iam_oauth_encryption_key
-      - iam_smtp_password
+      - iam_email_outbox_key
+      - iam_notification_credential
       - iam_google_client_secret
       - iam_gateway_event_secret
+      - iam_gateway_webhook_secret
     volumes: &iam-runtime-volumes
       - ${IAM_JWT_PUBLIC_KEYS_HOST_DIR:?set IAM_JWT_PUBLIC_KEYS_HOST_DIR}:/run/iam-jwt-public:ro
     depends_on:
@@ -83,6 +82,12 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["python", "manage.py", "dispatch_authz_outbox", "--loop"]
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "check_worker", "--worker", "authz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     environment: *iam-runtime-environment
     secrets: *iam-runtime-secrets
     volumes: *iam-runtime-volumes
@@ -91,6 +96,27 @@ services:
         condition: service_healthy
     restart: unless-stopped
     networks: [iam_internal, iam_egress]
+
+  auth-email-outbox-worker:
+    image: purpleblue/iam-service:${IAM_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "manage.py", "dispatch_auth_email_outbox", "--loop"]
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "check_worker", "--worker", "auth-email"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    environment: *iam-runtime-environment
+    secrets: *iam-runtime-secrets
+    volumes: *iam-runtime-volumes
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [iam_internal, iam_egress, backend]
 
 secrets:
   postgres_password:
@@ -101,10 +127,14 @@ secrets:
     file: ${IAM_JWT_PRIVATE_KEY_FILE:?set IAM_JWT_PRIVATE_KEY_FILE}
   iam_oauth_encryption_key:
     file: ${IAM_OAUTH_ENCRYPTION_KEY_FILE:?set IAM_OAUTH_ENCRYPTION_KEY_FILE}
-  iam_smtp_password:
-    file: ${IAM_SMTP_PASSWORD_FILE:?set IAM_SMTP_PASSWORD_FILE}
+  iam_email_outbox_key:
+    file: ${IAM_EMAIL_OUTBOX_KEY_FILE:?set IAM_EMAIL_OUTBOX_KEY_FILE}
+  iam_notification_credential:
+    file: ${IAM_NOTIFICATION_CREDENTIAL_FILE:?set IAM_NOTIFICATION_CREDENTIAL_FILE}
   iam_google_client_secret:
     file: ${IAM_GOOGLE_CLIENT_SECRET_FILE:?set IAM_GOOGLE_CLIENT_SECRET_FILE}
+  iam_gateway_webhook_secret:
+    file: ${IAM_GATEWAY_WEBHOOK_SECRET_FILE:?set IAM_GATEWAY_WEBHOOK_SECRET_FILE}
   iam_gateway_event_secret:
     file: ${IAM_GATEWAY_EVENT_SECRET_FILE:?set IAM_GATEWAY_EVENT_SECRET_FILE}
 

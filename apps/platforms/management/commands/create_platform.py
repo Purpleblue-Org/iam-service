@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError, transaction
 
@@ -20,11 +22,15 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--slug", required=True)
         parser.add_argument("--name", required=True)
+        parser.add_argument("--id", type=UUID, help="Optional platform UUID for environment provisioning.")
 
     def handle(self, *args, **options):
         try:
             with transaction.atomic():
-                platform = Platform.objects.create(slug=options["slug"], name=options["name"])
+                identifiers = {"id": options["id"]} if options["id"] else {}
+                platform = Platform.objects.create(
+                    slug=options["slug"], name=options["name"], **identifiers
+                )
                 _, token = PlatformCredential.issue(platform=platform, scopes=DEFAULT_SCOPES)
         except IntegrityError as exc:
             raise CommandError("A platform with this slug already exists.") from exc

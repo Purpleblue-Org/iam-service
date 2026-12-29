@@ -5,7 +5,7 @@ import uuid
 from contextvars import ContextVar
 
 request_id_context: ContextVar[str] = ContextVar("request_id", default="-")
-_UUID_PATTERN = re.compile(r"^[0-9a-fA-F-]{36}$")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 logger = logging.getLogger("iam.http")
 
 
@@ -15,8 +15,12 @@ class RequestIdMiddleware:
 
     def __call__(self, request):
         supplied_id = request.headers.get("X-Request-ID", "")
-        request_id = supplied_id if _UUID_PATTERN.fullmatch(supplied_id) else str(uuid.uuid4())
+        request_id = (
+            supplied_id if _REQUEST_ID_PATTERN.fullmatch(supplied_id) else str(uuid.uuid4())
+        )
         request.request_id = request_id
+        request.META["HTTP_X_REQUEST_ID"] = request_id
+        request.__dict__.pop("headers", None)
         token = request_id_context.set(request_id)
         started_at = time.perf_counter()
 

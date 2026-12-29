@@ -56,3 +56,17 @@ Use a non-production IAM instance with isolated PostgreSQL storage and a distinc
 6. Recreate or reset the drill database from its saved state, verify that the daily timer and failure alert remain active, and retain the exercise record with the normal operational evidence.
 
 Treat a failed restore, missing object, incomplete set, or failed data check as a recovery incident. Open a corrective task before relying on that backup path for production recovery.
+
+
+## Authorization and side-effect recovery gate (IAM07)
+
+SQL readiness alone does not authorize reopening traffic. Follow the [scoped IAM/Gateway contract](../../../../docs/iam-gateway-contract.md) and [Gateway recovery procedure](../../../gateway/docs/recovery.md).
+
+1. Close affected ingress, stop authentication writes and both outbox relays. From the current IAM, run `reconcile_gateway_authz --platform <slug> --block` for every affected platform. Keep web serving only to operators during recovery.
+2. Restore into an isolated database. Preserve the encryption keys needed to read OAuth/webhook and email outbox ciphertext. Treat restored email rows as quarantined: expire/erase pending pre-restore payloads before starting the email relay. Replaying restored emails is not an automatic restore step.
+3. A database restore can resurrect consumed actions, invitations, refresh tokens and platform credentials. Revoke recovered sessions/refresh, consume outstanding action tokens, revoke invitations and rotate administrative credentials using the approved operator process. Retire all pre-restore JWT verification keys (including cached JWKS at consumers) before resetting authorization history. Record consumer cache expiry/refresh and verify that old tokens fail.
+4. Reconcile version counters against retained outbox events and any newer Redis floors. Do not lower counters or clear a newer floor while old credentials remain trusted. When history has been lost, keep ingress blocked until an operator has established a safe new credential epoch; a snapshot cannot reconstruct missing revocations.
+5. If Redis was also restored, do not trust its stored readiness. Under closed ingress, repeat `--block` after Redis restoration, then send complete snapshots for every platform and replay pending authorization events. Check current and revoked synthetic JWT, protected readiness, isolation and durable ACK.
+6. Start relays only after resolving side effects and verifying Notification acceptance/idempotence. Reopen ingress after all gates pass. Record RPO/RTO, image digest, schema/config version, counts of quarantined effects and token/revocation checks. Keep this evidence separate from a successful SQL restore.
+
+These steps are prepared for an isolated drill; no production restore or credential rotation was executed as part of the component implementation.

@@ -7,7 +7,10 @@ from apps.common.middleware import request_id_context
 
 class RequestIdFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = getattr(record, "request_id", request_id_context.get())
+        request = getattr(record, "request", None)
+        record.request_id = getattr(
+            record, "request_id", getattr(request, "request_id", request_id_context.get())
+        )
         return True
 
 

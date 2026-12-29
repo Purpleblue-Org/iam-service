@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-from email.utils import parseaddr
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -104,22 +103,18 @@ def main() -> int:
         "IAM_JWT_ACTIVE_KID": scalar("IAM_JWT_ACTIVE_KID"),
         "IAM_GATEWAY_EVENT_TIMEOUT_SECONDS": scalar("IAM_GATEWAY_EVENT_TIMEOUT_SECONDS"),
         "IAM_GOOGLE_CLIENT_ID": scalar("IAM_GOOGLE_CLIENT_ID"),
+        "IAM_NOTIFICATION_BASE_URL": scalar("IAM_NOTIFICATION_BASE_URL"),
         "IAM_GOOGLE_CALLBACK_URL": scalar("IAM_GOOGLE_CALLBACK_URL"),
-        "EMAIL_HOST": scalar("EMAIL_HOST"),
-        "EMAIL_PORT": scalar("EMAIL_PORT"),
-        "EMAIL_HOST_USER": scalar("EMAIL_HOST_USER"),
-        "EMAIL_USE_TLS": scalar("EMAIL_USE_TLS"),
-        "EMAIL_USE_SSL": scalar("EMAIL_USE_SSL"),
-        "EMAIL_TIMEOUT": scalar("EMAIL_TIMEOUT"),
-        "DEFAULT_FROM_EMAIL": scalar("DEFAULT_FROM_EMAIL"),
         "SECURE_HSTS_SECONDS": scalar("SECURE_HSTS_SECONDS"),
         "IAM_JWT_PUBLIC_KEYS_HOST_DIR": f"{config_dir}/jwt-public",
         "IAM_POSTGRES_PASSWORD_FILE": f"{config_dir}/secrets/postgres_password",
         "IAM_DJANGO_SECRET_KEY_FILE": f"{config_dir}/secrets/django_secret_key",
         "IAM_JWT_PRIVATE_KEY_FILE": f"{config_dir}/secrets/iam_jwt_private_key",
         "IAM_OAUTH_ENCRYPTION_KEY_FILE": f"{config_dir}/secrets/iam_oauth_encryption_key",
+        "IAM_GATEWAY_WEBHOOK_SECRET_FILE": f"{config_dir}/secrets/iam_gateway_webhook_secret",
         "IAM_GATEWAY_EVENT_SECRET_FILE": f"{config_dir}/secrets/iam_gateway_event_secret",
-        "IAM_SMTP_PASSWORD_FILE": f"{config_dir}/secrets/iam_smtp_password",
+        "IAM_EMAIL_OUTBOX_KEY_FILE": f"{config_dir}/secrets/iam_email_outbox_key",
+        "IAM_NOTIFICATION_CREDENTIAL_FILE": f"{config_dir}/secrets/iam_notification_credential",
         "IAM_GOOGLE_CLIENT_SECRET_FILE": f"{config_dir}/secrets/iam_google_client_secret",
     }
     password = scalar("POSTGRES_PASSWORD")
@@ -134,20 +129,22 @@ def main() -> int:
         raise ValueError("IAM_JWT_ISSUER must be an HTTPS URL")
     if callback.scheme != "https" or not callback.netloc:
         raise ValueError("IAM_GOOGLE_CALLBACK_URL must be an HTTPS URL")
-    if variables["EMAIL_USE_TLS"].lower() not in {"true", "false"}:
-        raise ValueError("EMAIL_USE_TLS must be true or false")
-    if variables["EMAIL_USE_SSL"].lower() not in {"true", "false"}:
-        raise ValueError("EMAIL_USE_SSL must be true or false")
-    for name in ("EMAIL_PORT", "EMAIL_TIMEOUT", "SECURE_HSTS_SECONDS"):
-        if not variables[name].isdigit():
-            raise ValueError(f"{name} must be a non-negative integer")
-    if not 1 <= int(variables["EMAIL_PORT"]) <= 65535:
-        raise ValueError("EMAIL_PORT must be between 1 and 65535")
-    if not 1 <= int(variables["EMAIL_TIMEOUT"]):
-        raise ValueError("EMAIL_TIMEOUT must be positive")
-    email = variables["DEFAULT_FROM_EMAIL"]
-    if "@" not in parseaddr(email)[1]:
-        raise ValueError("DEFAULT_FROM_EMAIL must contain a valid sender address")
+    notification = urlparse(variables["IAM_NOTIFICATION_BASE_URL"])
+    if (
+        notification.scheme not in {"https", "http"}
+        or not notification.hostname
+        or notification.username
+        or notification.password
+        or notification.query
+        or notification.fragment
+        or notification.path not in {"", "/"}
+        or (notification.scheme == "http" and notification.hostname != "notification-service")
+    ):
+        raise ValueError(
+            "IAM_NOTIFICATION_BASE_URL must be HTTPS or private notification-service HTTP"
+        )
+    if not variables["SECURE_HSTS_SECONDS"].isdigit():
+        raise ValueError("SECURE_HSTS_SECONDS must be a non-negative integer")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", variables["APP_BACKEND_NETWORK"]):
         raise ValueError("APP_BACKEND_NETWORK contains invalid characters")
     if not variables["IAM_GATEWAY_EVENT_TIMEOUT_SECONDS"].isdigit():
@@ -176,15 +173,20 @@ def main() -> int:
         "iam_jwt_private_key": "IAM_JWT_PRIVATE_KEY",
         "iam_oauth_encryption_key": "IAM_OAUTH_ENCRYPTION_KEY",
         "iam_gateway_event_secret": "IAM_GATEWAY_EVENT_SECRET",
-        "iam_smtp_password": "EMAIL_HOST_PASSWORD",
+        "iam_gateway_webhook_secret": "IAM_GATEWAY_WEBHOOK_SECRET",
+        "iam_email_outbox_key": "IAM_EMAIL_OUTBOX_KEY",
+        "iam_notification_credential": "IAM_NOTIFICATION_CREDENTIAL",
         "iam_google_client_secret": "IAM_GOOGLE_CLIENT_SECRET",
     }
     for filename, env_name in secret_inputs.items():
         value = required(env_name)
         if filename == "iam_jwt_private_key" and "PRIVATE KEY" not in value:
             raise ValueError("IAM_JWT_PRIVATE_KEY must contain a PEM private key")
-        if filename == "iam_gateway_event_secret" and len(value) < 32:
-            raise ValueError("IAM_GATEWAY_EVENT_SECRET must contain at least 32 characters")
+        if (
+            filename in {"iam_gateway_event_secret", "iam_gateway_webhook_secret"}
+            and len(value) < 32
+        ):
+            raise ValueError(f"{env_name} must contain at least 32 characters")
         (secrets_dir / filename).write_text(value.rstrip("\n") + "\n", encoding="utf-8")
 
     active_private = subprocess.run(

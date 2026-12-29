@@ -16,7 +16,6 @@ tags:
   - name: Account lifecycle
   - name: Platform administration
   - name: Roles
-  - name: Email templates
   - name: Credentials
   - name: Keys
 paths:
@@ -788,70 +787,6 @@ paths:
       responses:
         '204': { description: Configuración guardada; secreto cifrado en reposo }
         '400': { $ref: '#/components/responses/BadRequest' }
-  /platform/email-templates/{purpose}:
-    parameters:
-      - name: purpose
-        in: path
-        required: true
-        schema: { type: string, enum: [invite, verify_email, password_reset] }
-    get:
-      tags: [Email templates]
-      operationId: getEmailTemplate
-      security:
-        - platformBearer: []
-      responses:
-        '200':
-          description: Plantilla y catálogo de variables permitidas
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/EmailTemplate' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    put:
-      tags: [Email templates]
-      operationId: saveEmailTemplate
-      security:
-        - platformBearer: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [subject, html]
-              properties:
-                subject: { type: string, maxLength: 200 }
-                html: { type: string, maxLength: 100000 }
-                text: { type: string, maxLength: 100000 }
-                activate: { type: boolean, default: false }
-      responses:
-        '200':
-          description: Plantilla validada y guardada en nueva versión
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/EmailTemplate' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-  /platform/email-templates/{purpose}/test-deliveries:
-    post:
-      tags: [Email templates]
-      operationId: sendTemplateTestDelivery
-      security:
-        - platformBearer: []
-      parameters:
-        - name: purpose
-          in: path
-          required: true
-          schema: { type: string, enum: [invite, verify_email, password_reset] }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [recipient]
-              properties:
-                recipient: { type: string, format: email }
-      responses:
-        '202': { description: Previsualización enviada sin token de acción real }
   /platform/credentials:
     post:
       tags: [Credentials]
@@ -1031,7 +966,7 @@ paths:
       security:
         - platformBearer: []
       responses:
-        '200': { description: Configuración de cardinalidad, callbacks y self-service de la plataforma }
+        '200': { description: "Configuración de cardinalidad, callbacks y self-service de la plataforma" }
     patch:
       tags: [Platform administration]
       operationId: updatePlatformSettings
@@ -1122,47 +1057,44 @@ components:
     BadRequest:
       description: Solicitud o campo no válido
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
       description: Credencial inválida, expirada o login no válido
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
       description: Credencial válida sin scope o permiso suficiente
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Recurso ausente o fuera del ámbito autorizado
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Conflict:
       description: Estado incompatible, cardinalidad o slug en conflicto
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     RateLimited:
       description: Límite excedido
       headers:
         Retry-After: { schema: { type: integer } }
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
-    Problem:
+    Error:
       type: object
-      required: [type, title, status, code, request_id]
+      required: [code, request_id, errors]
       properties:
-        type: { type: string, format: uri-reference }
-        title: { type: string }
-        status: { type: integer }
-        code: { type: string }
-        detail: { type: string }
-        request_id: { type: string, format: uuid }
-        errors: { type: object, additionalProperties: true }
+        code: { type: string, description: Código estable del catálogo IAM }
+        request_id: { type: string, maxLength: 128 }
+        errors:
+          description: Detalle DRF o errores de serializer, incluidos campos anidados.
     Accepted:
       type: object
       required: [message]
@@ -1287,17 +1219,6 @@ components:
       properties:
         platform_slug: { type: string }
         token: { type: string, writeOnly: true }
-    EmailTemplate:
-      type: object
-      required: [purpose, subject, html, version, active]
-      properties:
-        purpose: { type: string, enum: [invite, verify_email, password_reset] }
-        subject: { type: string }
-        html: { type: string, description: Variables de catálogo IAM; valores escapados por contexto. }
-        text: { type: [string, 'null'] }
-        version: { type: integer }
-        active: { type: boolean }
-        allowed_variables: { type: array, items: { type: string }, readOnly: true }
     Jwks:
       type: object
       required: [keys]

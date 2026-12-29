@@ -81,14 +81,6 @@ urlpatterns = [
         notification_admin_views.InvitationResendView.as_view(),
     ),
     path(
-        "api/v1/platform/email-templates/<str:purpose>",
-        notification_admin_views.PlatformEmailTemplateView.as_view(),
-    ),
-    path(
-        "api/v1/platform/email-templates/<str:purpose>/test-deliveries",
-        notification_admin_views.PlatformEmailTemplateTestView.as_view(),
-    ),
-    path(
         "api/v1/platform/credentials",
         platform_views.PlatformCredentialCollectionView.as_view(),
     ),

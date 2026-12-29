@@ -53,9 +53,13 @@ inputs:
     required: true
   iam_oauth_encryption_key:
     required: true
+  iam_gateway_webhook_secret:
+    required: true
   iam_gateway_event_secret:
     required: true
-  email_host_password:
+  iam_email_outbox_key:
+    required: true
+  iam_notification_credential:
     required: true
   iam_google_client_secret:
     required: true
@@ -83,14 +87,14 @@ runs:
       with:
         python-version: "3.12"
         cache: pip
-        cache-dependency-path: iam-source/pyproject.toml
+        cache-dependency-path: iam-source/constraints.txt
 
     - name: Check source quality
       shell: bash
       working-directory: iam-source
       run: |
         set -euo pipefail
-        python -m pip install -e '.[dev]'
+        python -m pip install -c constraints.txt -e '.[dev]'
         ruff check .
         ruff format --check .
         DJANGO_SETTINGS_MODULE=config.settings.test python manage.py check
@@ -131,6 +135,7 @@ runs:
         IAM_RELEASE_LAYOUT: "true"
         DEPLOY_USER: iam-deploy
         IAM_DEPLOYMENT_CONFIG_FILE: ${{ runner.temp }}/iam-deployment-config.json
+        IAM_DEPLOYMENT_CONFIG_JSON: ${{ inputs.deployment_config_json }}
         EXPECTED_BACKEND_NETWORK: ${{ inputs.backend_network }}
         EXPECTED_CONFIG_DIR: ${{ inputs.config_dir }}
         EXPECTED_COMPOSE_PROJECT: ${{ inputs.compose_project_name }}
@@ -138,8 +143,10 @@ runs:
         DJANGO_SECRET_KEY: ${{ inputs.django_secret_key }}
         IAM_JWT_PRIVATE_KEY: ${{ inputs.iam_jwt_private_key }}
         IAM_OAUTH_ENCRYPTION_KEY: ${{ inputs.iam_oauth_encryption_key }}
+        IAM_GATEWAY_WEBHOOK_SECRET: ${{ inputs.iam_gateway_webhook_secret }}
         IAM_GATEWAY_EVENT_SECRET: ${{ inputs.iam_gateway_event_secret }}
-        EMAIL_HOST_PASSWORD: ${{ inputs.email_host_password }}
+        IAM_EMAIL_OUTBOX_KEY: ${{ inputs.iam_email_outbox_key }}
+        IAM_NOTIFICATION_CREDENTIAL: ${{ inputs.iam_notification_credential }}
         IAM_GOOGLE_CLIENT_SECRET: ${{ inputs.iam_google_client_secret }}
         AWS_ACCESS_KEY_ID: ${{ inputs.aws_access_key_id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.aws_secret_access_key }}
@@ -296,7 +303,7 @@ runs:
         fi
         candidate=(docker compose --project-name "$COMPOSE_PROJECT" --env-file "$CONFIG_DIR/compose.env" -f "$release/docker-compose.production.yml")
         "${candidate[@]}" config >/dev/null
-        "${candidate[@]}" build web authz-outbox-worker
+        "${candidate[@]}" build web authz-outbox-worker auth-email-outbox-worker
         active_path="$DEPLOY_PATH"
         if [[ -L "$DEPLOY_PATH/current" && -f "$DEPLOY_PATH/current/docker-compose.production.yml" ]]; then
           active_path="$DEPLOY_PATH/current"
@@ -304,7 +311,7 @@ runs:
         if [[ -f "$active_path/docker-compose.production.yml" ]]; then
           old_compose=(docker compose --project-name "$COMPOSE_PROJECT" --env-file "$CONFIG_DIR/compose.env" -f "$active_path/docker-compose.production.yml")
           "${old_compose[@]}" up -d db
-          "${old_compose[@]}" stop web authz-outbox-worker || true
+          "${old_compose[@]}" stop web authz-outbox-worker auth-email-outbox-worker || true
         fi
         new_link="$DEPLOY_PATH/.current-$DEPLOYMENT_ID-$SOURCE_REF"
         rm -f -- "$new_link"
@@ -320,7 +327,7 @@ runs:
         else
           flock --wait 3600 "$BACKUP_LOCK_FILE" "${compose[@]}" run --rm web python manage.py migrate --noinput
         fi
-        "${compose[@]}" up -d web authz-outbox-worker
+        "${compose[@]}" up -d web authz-outbox-worker auth-email-outbox-worker
         for attempt in {1..30}; do
           if "${compose[@]}" exec -T web python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health/ready", timeout=3)'; then
             exit 0

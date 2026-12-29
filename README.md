@@ -4,7 +4,7 @@ Servicio IAM multi-tenant independiente para Agronet y proyectos futuros. Centra
 
 ## Estado
 
-El servicio implementa administración multi-plataforma, JWT, roles scoped, login con Google, verificación/reset/invitaciones por email y configuración inicial de producción. El desarrollo local usa SQLite sin Docker; producción usa PostgreSQL y Docker Compose. También incluye el contrato de `authz_version`, invalidación durable por outbox y mutaciones firmadas e idempotentes detrás del API Gateway. El despliegue de producción se expone como workflow reutilizable y lo inicia un orquestador externo.
+El servicio implementa administración multi-plataforma, JWT, roles scoped, login con Google, verificación/reset/invitaciones por email y configuración inicial de producción. El correo se entrega exclusivamente mediante outbox cifrado y Notification; IAM no renderiza plantillas ni usa SMTP. El desarrollo local usa SQLite sin Docker; producción usa PostgreSQL y Docker Compose. También incluye el contrato de `authz_version`, invalidación durable por outbox y mutaciones firmadas e idempotentes detrás del API Gateway. El despliegue de producción se expone como workflow reutilizable y lo inicia un orquestador externo.
 
 - [Requisitos](docs/requirements.md)
 - [Fases y tareas de implementación](docs/implementation-plan.md)
@@ -19,3 +19,6 @@ El servicio implementa administración multi-plataforma, JWT, roles scoped, logi
 - [Diagramas PlantUML](docs/diagrams/)
 
 La especificación OpenAPI es el contrato machine-readable de v1. Revisa el [plan de implementación](docs/implementation-plan.md) para tareas completas y bloqueos del MVP.
+
+
+La configuración productiva requiere `IAM_EMAIL_OUTBOX_KEY_FILE`, `IAM_NOTIFICATION_CREDENTIAL_FILE`, `IAM_NOTIFICATION_BASE_URL` e `IAM_GATEWAY_WEBHOOK_SECRET_FILE`, además del secreto interno de eventos. Compose/Helm incluyen los workers independientes de autorización y correo. Aplicar todas las migraciones: `notifications.0004` retira las tablas de plantillas y entregas SMTP; no hay datos productivos que conservar. La consulta operativa de aceptación/estado usa `python manage.py auth_email_status --operation <uuid>` y no imprime destinatarios ni enlaces.

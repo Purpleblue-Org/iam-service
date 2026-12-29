@@ -2,7 +2,7 @@
 
 ## Estado
 
-Aceptado.
+Histórico. La propiedad de plantillas y el transporte SMTP definidos aquí se sustituyen por [ADR-0009](0009-notification-email-transport.md). IAM conserva tokens, destinatarios y enlaces de acción.
 
 ## Contexto
 

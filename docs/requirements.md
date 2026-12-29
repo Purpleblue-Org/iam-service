@@ -29,7 +29,7 @@ La credencial y el perfil pertenecen al usuario de plataforma, no a cada membres
 - Permitir login local por contraseña y login en IAM con proveedores externos OAuth 2.0.
 - Usar **Google como único proveedor externo del MVP**. Añadir proveedores adicionales requiere una decisión de alcance posterior.
 - Cada plataforma crea sus propios roles globales (válidos en sus tenants) y roles de tenant (válidos en un tenant); la plataforma define los permisos de cada rol.
-- Enviar correo por SMTP configurable; Resend es una opción.
+- Delegar correo a Notification con outbox cifrado, credencial exclusiva, idempotencia y vencimiento.
 - Mantener las cuentas separadas entre plataformas; el mismo correo puede tener credenciales diferentes en cada una.
 - Un usuario de una plataforma puede pertenecer a varios tenants de esa plataforma.
 - Enlazar automáticamente una cuenta local con Google cuando se cumplan las condiciones de seguridad especificadas en la sección de aprovisionamiento.
@@ -72,9 +72,9 @@ Esto no convierte a IAM en proveedor OIDC. Google implementa el login de usuario
 - El MVP incluye verificación de correo, recuperación de contraseña e invitaciones. Las alertas de seguridad y notificaciones de cambios se dejan para después.
 - Cada plataforma configura asunto y HTML para cada correo de autenticación MVP (invitación, verificación y recuperación), como las plantillas de Supabase. La plantilla puede usar variables documentadas de IAM para personalizar nombre/email y mostrar el enlace de acción; no controla destinatario, tokens ni destino de redirección.
 - IAM conserva envío, creación y consumo de tokens, selección de destinatario y generación de URL de acción. Variables se escapan por contexto; solo los enlaces construidos por IAM se marcan seguros. No interpolar objetos/metadata arbitraria. Validar callbacks contra allowlist por plataforma y nunca registrar tokens ni URLs sensibles.
-- Permitir texto plano por plantilla como campo opcional; si se omite, generar fallback de texto plano. Las plataformas pueden previsualizar y probar versiones en borrador antes de activarlas. SMTP central del servicio (Resend u otro) es el transporte MVP; SMTP propio por plataforma queda fuera hasta aprobarlo. Un dominio/remitente personalizado requiere verificación DNS y SPF/DKIM; mientras tanto se usa el remitente central verificado.
+- Permitir texto plano por plantilla como campo opcional; si se omite, generar fallback de texto plano. Las plataformas pueden previsualizar y probar versiones en borrador antes de activarlas. Las plantillas y el transporte se administran en Notification; IAM entrega únicamente variables y enlaces autorizados. Un dominio/remitente personalizado requiere verificación DNS y SPF/DKIM; mientras tanto se usa el remitente central verificado.
 
-SMTP es el transporte configurable para estos mensajes; Resend es una opción de proveedor.
+Notification posee el transporte y las plantillas; IAM no configura SMTP ni ofrece endpoints de email templates.
 
 ## 7. Base de datos, despliegue y recuperación
 
@@ -82,7 +82,7 @@ PostgreSQL correrá en una VM con Docker Compose. `backup-sys` enviará copias a
 
 - **Desarrollo local:** SQLite ejecutado directamente desde Python, sin Docker; datos de desarrollo separados de producción. PostgreSQL local es opcional para validar diferencias del motor.
 - **Producción:** separar desarrollo, staging y producción; definir si Django y PostgreSQL comparten VM o redes/hosts distintos. No exponer PostgreSQL públicamente.
-- **Secretos:** usar Docker Compose secrets respaldados por archivos protegidos en el host, fuera del repositorio y con permisos mínimos; ningún secreto en Git, imágenes, logs ni salida de configuración. La clave privada JWT y el secreto SMTP no se guardan en base de datos. Credenciales OAuth propias por plataforma se cifran en reposo.
+- **Secretos:** usar Docker Compose secrets respaldados por archivos protegidos en el host, fuera del repositorio y con permisos mínimos; ningún secreto en Git, imágenes, logs ni salida de configuración. La clave privada JWT, la credencial Notification y la clave de cifrado del outbox se montan fuera de la base de datos. Credenciales OAuth propias por plataforma se cifran en reposo.
 - **Migraciones:** usar migraciones Django. Cambios de schema/operaciones deben actualizar diagramas PlantUML.
 - **Backups confirmados:** backup diario más backup `pre-deploy` antes de cambios de esquema/despliegue que puedan afectar datos. Fijar versión de backup-sys, alias estable (`iam`), directorio persistente, prefijos por ambiente y credenciales R2 de permisos mínimos.
 - **Retención aprobada:** mantener los tres juegos locales predeterminados de backup-sys y 30 días de backups en R2 mediante lifecycle. Revisar consumo/costo tras el primer mes; R2 sirve como copia ante pérdida de VM.

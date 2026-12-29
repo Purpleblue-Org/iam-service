@@ -13,15 +13,10 @@ runtime:
   POSTGRES_USER: iam_service
   IAM_JWT_ISSUER: https://iam.example.invalid
   IAM_JWT_ACTIVE_KID: iam-current
+  IAM_NOTIFICATION_BASE_URL: http://notification-service:8080
+  IAM_EMAIL_LOCALE: en
   IAM_GOOGLE_CLIENT_ID: ""
   IAM_GOOGLE_CALLBACK_URL: https://iam.example.invalid/api/v1/auth/oauth/google/callback
-  EMAIL_HOST: smtp.resend.com
-  EMAIL_PORT: "587"
-  EMAIL_HOST_USER: resend
-  EMAIL_USE_TLS: "true"
-  EMAIL_USE_SSL: "false"
-  EMAIL_TIMEOUT: "8"
-  DEFAULT_FROM_EMAIL: no-reply@example.invalid
   SECURE_HSTS_SECONDS: "31536000"
   IAM_GATEWAY_EVENT_TIMEOUT_SECONDS: "5"
   DJANGO_CSRF_TRUSTED_ORIGINS: ""
@@ -32,11 +27,16 @@ secrets:
     djangoSecretKey: django_secret_key
     jwtPrivateKey: iam_jwt_private_key
     oauthEncryptionKey: iam_oauth_encryption_key
-    smtpPassword: iam_smtp_password
+    emailOutboxKey: iam_email_outbox_key
+    notificationCredential: iam_notification_credential
     googleClientSecret: iam_google_client_secret
+    gatewayWebhookSecret: iam_gateway_webhook_secret
     gatewayEventSecret: iam_gateway_event_secret
 jwtPublicKeys: {}
 worker:
+  enabled: true
+  replicaCount: 1
+emailWorker:
   enabled: true
   replicaCount: 1
 migrations:

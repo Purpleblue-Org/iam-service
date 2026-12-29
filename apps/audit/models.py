@@ -15,7 +15,7 @@ class AuditEvent(models.Model):
     object_type = models.CharField(max_length=48)
     object_id = models.CharField(max_length=64)
     result = models.CharField(max_length=16, default="success")
-    request_id = models.CharField(max_length=64, blank=True)
+    request_id = models.CharField(max_length=128, blank=True)
     details = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -24,6 +24,10 @@ class AuditEvent(models.Model):
         ordering = ["-created_at"]
 
     def save(self, *args, **kwargs):
+        from apps.common.middleware import request_id_context
+
+        if not self.request_id and request_id_context.get() != "-":
+            self.request_id = request_id_context.get()
         if not self._state.adding:
             raise ValueError("Audit events are append-only.")
         return super().save(*args, **kwargs)

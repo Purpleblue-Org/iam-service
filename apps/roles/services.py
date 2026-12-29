@@ -3,6 +3,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.accounts.models import PlatformUser
 from apps.platforms.models import Platform
+from apps.roles.authz import record_authorization_change
 from apps.roles.models import PlatformRoleAssignment, Role, TenantRoleAssignment
 from apps.tenants.models import Membership
 
@@ -53,7 +54,8 @@ def replace_global_roles(*, platform, user_id, role_ids, request_id=""):
     PlatformRoleAssignment.objects.bulk_create(
         [PlatformRoleAssignment(platform=platform, user=user, role=role) for role in roles]
     )
-    return roles
+    invalidations = record_authorization_change(platform_id=platform.pk, user_ids=[user.pk])
+    return roles, invalidations
 
 
 @transaction.atomic
@@ -79,4 +81,7 @@ def replace_tenant_roles(*, platform, tenant_id, membership_id, role_ids, reques
     TenantRoleAssignment.objects.bulk_create(
         [TenantRoleAssignment(membership=membership, role=role) for role in roles]
     )
-    return roles
+    invalidations = record_authorization_change(
+        platform_id=platform.pk, user_ids=[membership.user_id]
+    )
+    return roles, invalidations

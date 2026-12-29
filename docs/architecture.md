@@ -34,12 +34,12 @@ rectangle "IAM Service (Django modular)" {
   component "Tenants y memberships" as Tenancy
   component "Roles y permisos" as Roles
   component "Tokens y claves JWT" as Tokens
-  component "Correo SMTP\n+ plantillas por plataforma" as Mail
+  component "Acciones y outbox cifrado" as Mail
   component "Auditoría" as Audit
   database "PostgreSQL" as DB
 }
 cloud "Google OIDC" as Google
-cloud "SMTP (p. ej. Resend)" as SMTP
+cloud "Notification\nPlantillas y transporte" as Notification
 User --> Client
 Client --> API : login / administración
 Operator --> API : credencial de servicio
@@ -57,7 +57,7 @@ Tenancy --> DB
 Roles --> DB
 Tokens --> DB : refresh sessions / rotación
 Audit --> DB
-Mail --> SMTP
+Mail --> Notification
 Auth --> Mail
 Tenancy --> Mail
 @enduml
@@ -75,11 +75,11 @@ Implementar inicialmente en un único despliegue Django/DRF. Los módulos deben 
 | `roles` | Catálogo de roles globales y tenant-scoped, permisos definidos por la plataforma, cardinalidad y asignaciones. |
 | `authentication` | Login local, registro, Google OIDC como cliente, callback, enlace de identidades, throttling y sesiones. |
 | `tokens` | Emisión/verificación de JWT RS256, rotación de claves/JWKS, refresh tokens opacos y revocación. No es un servidor OIDC. |
-| `notifications` | SMTP central, plantillas HTML por plataforma, variables permitidas, invitaciones, verificación y recuperación. |
+| `notifications` | Acciones de invitación/verificación/recuperación y outbox cifrado; Notification posee plantillas y entrega. |
 | `audit` | Eventos de seguridad y administración con actor, plataforma, tenant (si aplica), resultado y request ID; nunca secretos ni tokens utilizables. |
 | `common` | IDs, timestamps, normalización de errores, paginación, correlación y utilidades pequeñas sin reglas de negocio. |
 
-Las vistas DRF validan transporte y delegan a servicios de aplicación. Los servicios autorizan el actor y ámbito antes de persistir. PostgreSQL constraints son la última defensa para unicidad y relaciones. Las llamadas SMTP/Google se realizan fuera de transacciones DB largas; cambios sensibles usan estados/eventos persistidos para reintento seguro.
+Las vistas DRF validan transporte y delegan a servicios de aplicación. Los servicios autorizan el actor y ámbito antes de persistir. PostgreSQL constraints son la última defensa para unicidad y relaciones. Las llamadas Notification/Google se realizan fuera de transacciones DB largas; cambios sensibles usan estados/eventos persistidos para reintento seguro.
 
 ## Modelo de datos
 
@@ -103,7 +103,7 @@ IDs UUID. Fechas en UTC. `created_at` y `updated_at` donde aplique. Estados susp
 | `Invitation` | platform, tenant, email normalizado, roles preasignables, token hash, expiry, state, inviter | Token de un solo uso como hash; roles aprobados y limitados al tenant; no aceptar roles arbitrarios en la respuesta del usuario. |
 | `AuthSession` / `RefreshToken` | user, family/session ID, token hash, expiración, rotación/revocación, device metadata mínima | Refresh secreto solo como hash, rotación atómica; reuse revoca la familia. |
 | `EmailAction` | platform, user/email, purpose, token hash, expiry, consumed_at | Token de un uso y acotado a propósito; no guardar token utilizable. |
-| `EmailTemplate` | platform, purpose, subject, HTML, plain text, version, active | Unique `(platform, purpose, version)`; contenido y variables no cruzan plataformas. |
+| `AuthEmailOutbox` | operation_id, action/invitation, payload cifrado, expires_at, claim y estado | Acción + solicitud atómicas; retry idempotente y purga de payload al aceptar o expirar. |
 | `AuditEvent` | platform nullable para eventos IAM internos, actor, tenant nullable, action, object ID, result, request ID, timestamp | Append-only para la aplicación; sin contraseñas, secretos, tokens ni contenido sensible de correo. |
 
 ### Normalización y aislamiento de base de datos
@@ -159,7 +159,7 @@ IAM entrega el refresh en JSON al BFF o cliente nativo. Un BFF de navegador lo c
 
 - Django API es stateless entre réplicas; PostgreSQL y refresh sessions son compartidos. Las claves de firma deben ser iguales/rotables para todas las réplicas.
 - Verificación JWT local evita llamar a IAM en cada request de las aplicaciones. Refresh, login, administración y cambios de roles dependen de IAM/PostgreSQL.
-- Aislar timeouts y fallos Google/SMTP: login Google no emite sesión ante error de validación; fallos SMTP se guardan como estado reintentable y no hacen rollback de una cuenta válida salvo que el flujo exija correo antes de conceder acceso.
+- Aislar timeouts y fallos Google/Notification: login Google no emite sesión ante error de validación; fallos Notification conservan el outbox reintentable y no hacen rollback de una cuenta válida salvo que el flujo exija correo antes de conceder acceso.
 - Aplicar rate limits distribuidos para login, alta, reset, OAuth y operaciones de administración; el backend requiere un almacenamiento compartido cuando existan réplicas. Umbrales quedan para F8.
 - Alertas operativas posteriores al MVP no bloquean diseño; health/readiness, logs estructurados y métricas se incluyen en F2/F8.
 

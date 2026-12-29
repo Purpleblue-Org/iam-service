@@ -121,7 +121,7 @@ def rotate_refresh_token(
     with transaction.atomic():
         try:
             token = (
-                RefreshToken.objects.select_for_update()
+                RefreshToken.objects.select_for_update(of=("self",))
                 .select_related("session__platform", "session__user", "session__tenant")
                 .get(token_hash=_token_hash(raw_token))
             )
@@ -193,7 +193,7 @@ def revoke_session(*, raw_token, request_id=""):
     with transaction.atomic():
         try:
             token = (
-                RefreshToken.objects.select_for_update()
+                RefreshToken.objects.select_for_update(of=("self",))
                 .select_related("session")
                 .get(token_hash=_token_hash(raw_token))
             )

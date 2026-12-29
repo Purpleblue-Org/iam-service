@@ -76,7 +76,10 @@ class TenantDetailView(GatewayMutationMixin, PlatformAdminView):
     scope_by_method = {"GET": "platform:tenants:read", "PATCH": "platform:tenants:write"}
 
     def get_tenant(self, tenant_id):
-        return get_object_or_404(Tenant, pk=tenant_id, platform=self.platform)
+        tenants = Tenant.objects.all()
+        if self.request.method == "PATCH":
+            tenants = tenants.select_for_update()
+        return get_object_or_404(tenants, pk=tenant_id, platform=self.platform)
 
     def get_permissions(self):
         permissions = super().get_permissions()
@@ -135,7 +138,10 @@ class PlatformUserDetailView(GatewayMutationMixin, PlatformAdminView):
     scope_by_method = {"GET": "platform:users:read", "PATCH": "platform:users:write"}
 
     def get_user(self, user_id):
-        return get_object_or_404(self.platform.users, pk=user_id)
+        users = self.platform.users.all()
+        if self.request.method == "PATCH":
+            users = users.select_for_update()
+        return get_object_or_404(users, pk=user_id)
 
     def get_permissions(self):
         permissions = super().get_permissions()
@@ -225,7 +231,7 @@ class MembershipDetailView(GatewayMutationMixin, PlatformAdminView):
 
     def patch(self, request, tenant_id, membership_id):
         membership = get_object_or_404(
-            Membership.objects.select_related("user", "tenant"),
+            Membership.objects.select_for_update(of=("self",)).select_related("user", "tenant"),
             pk=membership_id,
             tenant_id=tenant_id,
             platform=self.platform,
@@ -308,8 +314,6 @@ class PlatformCredentialCollectionView(PlatformAdminView):
         "platform:roles:write",
         "platform:oauth:read",
         "platform:oauth:write",
-        "platform:templates:read",
-        "platform:templates:write",
         "platform:credentials:rotate",
         "platform:webhooks:read",
         "platform:webhooks:write",
