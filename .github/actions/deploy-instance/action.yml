@@ -4,7 +4,7 @@ inputs:
   source_repository:
     description: IAM source repository
     required: false
-    default: steven-mendoza-z/iam-service
+    default: Purpleblue-Org/iam-service
   source_ref:
     description: Full 40-character IAM commit SHA
     required: true

@@ -1,6 +1,6 @@
 replicaCount: 2
 image:
-  repository: ghcr.io/steven-mendoza-z/iam-service
+  repository: ghcr.io/purpleblue-org/iam-service
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

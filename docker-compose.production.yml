@@ -17,7 +17,7 @@ services:
     networks: [iam_internal]
 
   web:
-    image: ${IAM_IMAGE:-ghcr.io/steven-mendoza-z/iam-service:latest}
+    image: ${IAM_IMAGE:-ghcr.io/purpleblue-org/iam-service:latest}
     environment: &iam-runtime-environment
       DJANGO_SETTINGS_MODULE: config.settings.production
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?set DJANGO_ALLOWED_HOSTS}
@@ -74,7 +74,7 @@ services:
         aliases: [iam]
 
   authz-outbox-worker:
-    image: ${IAM_IMAGE:-ghcr.io/steven-mendoza-z/iam-service:latest}
+    image: ${IAM_IMAGE:-ghcr.io/purpleblue-org/iam-service:latest}
     command: ["python", "manage.py", "dispatch_authz_outbox", "--loop"]
     healthcheck:
       test: ["CMD", "python", "manage.py", "check_worker", "--worker", "authz"]
@@ -92,7 +92,7 @@ services:
     networks: [iam_internal, iam_egress]
 
   auth-email-outbox-worker:
-    image: ${IAM_IMAGE:-ghcr.io/steven-mendoza-z/iam-service:latest}
+    image: ${IAM_IMAGE:-ghcr.io/purpleblue-org/iam-service:latest}
     command: ["python", "manage.py", "dispatch_auth_email_outbox", "--loop"]
     healthcheck:
       test: ["CMD", "python", "manage.py", "check_worker", "--worker", "auth-email"]

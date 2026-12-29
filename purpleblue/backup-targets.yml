@@ -1,5 +1,5 @@
 version: 1
-repository: steven-mendoza-z/iam-service
+repository: Purpleblue-Org/iam-service
 environments:
   production:
     github_environment: Production
