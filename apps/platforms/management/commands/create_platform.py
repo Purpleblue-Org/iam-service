@@ -22,7 +22,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--slug", required=True)
         parser.add_argument("--name", required=True)
-        parser.add_argument("--id", type=UUID, help="Optional platform UUID for environment provisioning.")
+        parser.add_argument(
+            "--id", type=UUID, help="Optional platform UUID for environment provisioning."
+        )
 
     def handle(self, *args, **options):
         try:
